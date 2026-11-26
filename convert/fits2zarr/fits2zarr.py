@@ -254,6 +254,7 @@ def main() -> None:
         read = {dim: value or lengths[dim] for dim, value in zip(("time", "frequency", "polarization", "m"), values)}
     blocks = math.prod(math.ceil(lengths[dim] / read[dim]) for dim in read)
     block_mib = lengths["l"] * math.prod(read.values()) * itemsize / 2**20
+    print(f"fits2zarr {VERSION}, xradio {package_version('xradio')}", file=sys.stderr)
     print(
         f"shape {' x '.join(f'{dim}={lengths[dim]}' for dim in DIMS)}; reading whole rows of l in "
         f"{', '.join(f'{dim}={read[dim]}' for dim in GROW)}: {blocks} blocks of {block_mib:.1f} MiB, "
@@ -272,6 +273,8 @@ def main() -> None:
     partial = output.with_name(output.name + ".partial.img.zarr")
     shutil.rmtree(partial, ignore_errors=True)
     xds = open_image(str(source), chunks=read, compute_mask=args.compute_mask)
+    # Record what wrote the store, so that a store can be traced to the converter that made it.
+    xds.attrs["converted_by"] = {"tool": "fits2zarr", "version": VERSION, "xradio": package_version("xradio")}
     with dask.config.set(num_workers=workers), ProgressBar() if args.progress else nullcontext():
         [written] = write_image(
             xds,

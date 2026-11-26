@@ -35,6 +35,15 @@ uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --com
 | `--dry_run` | Print the read blocks and stop. |
 | `--version` | Print the versions of fits2zarr and XRADIO. |
 
+The store records the converter that wrote it, in the `converted_by` attribute of its top-level
+`zarr.json`:
+
+```json
+"converted_by": {"tool": "fits2zarr", "version": "1.0.0", "xradio": "1.3.0"}
+```
+
+XRADIO and carta-zarr ignore this attribute.
+
 The store is written as `<output>.partial.img.zarr` and renamed when it is complete. A run that
 stops leaves the partial store, not a store under the final name.
 
@@ -101,4 +110,5 @@ First release, from the converter used for the carta-zarr benchmarks. Changes fr
 - An existing output is replaced only with `--overwrite`.
 - Unsupported FITS layouts are refused instead of converted wrongly.
 - The store is checked for schema 0.0.2.
+- The store records the fits2zarr and XRADIO versions in `converted_by`, and each run prints them.
 - `--workers` defaults to the CPUs the process may use, not every CPU of the machine.

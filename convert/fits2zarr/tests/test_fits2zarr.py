@@ -143,6 +143,7 @@ def test_converts_a_cube_with_the_chunks_asked_for(tmp_path):
     store = tmp_path / "cube.zarr"
     root = node(store, ".")
     assert root["attributes"]["schema_version"] == "0.0.2"
+    assert root["attributes"]["converted_by"] == {"tool": "fits2zarr", "version": fits2zarr.VERSION, "xradio": "1.3.0"}
     sky = node(store, "SKY")
     assert sky["shape"] == [1, 8, 1, 64, 48]
     assert not (store / "FLAG_SKY").exists()
