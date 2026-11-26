@@ -20,8 +20,9 @@ uv run convert/fits2zarr/fits2zarr.py cube.fits
 ```
 
 Each tool has its own version, in `VERSION` in its script, and its own tags, such as
-`fits2zarr-v1.0.0`. Its README lists its changes. To release a tool, raise `VERSION`, commit, and tag
-that commit `<tool>-v<VERSION>`. CI fails a tag that does not match the script's `VERSION`.
+`fits2zarr-v1.0.0`. Its `CHANGELOG.md` lists its changes. To release a tool, raise `VERSION` and add
+a section to its changelog, commit, and tag that commit `<tool>-v<VERSION>`. CI fails a tag that does
+not match the script's `VERSION`.
 
 ## CARTA repositories
 

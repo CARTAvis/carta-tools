@@ -106,14 +106,4 @@ through carta-zarr.
 
 ## Changes
 
-### 1.0.0
-
-First release, from the converter used for the carta-zarr benchmarks. Changes from that script:
-
-- `--compressor` takes `blosc-<name>`, `zstd` or `none`. `--codec` is gone.
-- An existing output is replaced only with `--overwrite`.
-- Unsupported FITS layouts are refused instead of converted wrongly.
-- The store is checked for schema 0.0.2.
-- The store records the fits2zarr and XRADIO versions in `converted_by`, and each run prints them.
-- `right_ascension` and `declination` are written only with `--sky_coords`.
-- `--workers` defaults to the CPUs the process may use, not every CPU of the machine.
+See [CHANGELOG.md](CHANGELOG.md).
