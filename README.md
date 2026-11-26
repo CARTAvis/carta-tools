@@ -24,6 +24,19 @@ Each tool has its own version, in `VERSION` in its script, and its own tags, suc
 a section to its changelog, commit, and tag that commit `<tool>-v<VERSION>`. CI fails a tag that does
 not match the script's `VERSION`.
 
+## A workspace for coding agents
+
+`workspace/AGENTS.md` and `docs/agents/` introduce CARTA to a coding agent. To use them, make a
+folder for CARTA, clone carta-tools into it and run the setup script:
+
+```bash
+mkdir ~/carta && cd ~/carta
+git clone https://github.com/CARTAvis/carta-tools.git
+carta-tools/workspace/setup.sh
+```
+
+Then start the agent in `~/carta`. It clones the other repositories when a task needs them.
+
 ## CARTA repositories
 
 The [CARTAvis organisation page](https://github.com/CARTAvis) lists the CARTA components (frontend,
