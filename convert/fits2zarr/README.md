@@ -8,6 +8,8 @@ cubes convert quickly.
 ## Usage
 
 You need [uv](https://docs.astral.sh/uv/). It installs Python and the pinned packages on the first run.
+Keep `fits2zarr.py.lock` next to the script: it pins every package, while the script pins only the
+packages it imports.
 
 ```bash
 uv run fits2zarr.py cube.fits
@@ -16,25 +18,27 @@ uv run fits2zarr.py cube.fits
 This writes `cube.img.zarr` next to `cube.fits`, in chunks of 512 × 512 pixels and 4 channels.
 
 ```bash
-uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --compute_mask
+uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --compute-mask
 ```
 
 | Option | Meaning |
 |---|---|
 | `--output PATH` | The output store, whose name must end in `.img.zarr`. `name` gives `name.img.zarr`; `name.zarr` is refused. A path that ends in `/`, or an existing directory, is a directory to write `<input stem>.img.zarr` into. |
-| `--overwrite` | Replace the output if it exists. Without it, an existing output is an error. |
+| `--overwrite` | Replace the output if it exists and is a Zarr store. Without it, an existing output is an error. |
 | `--chunks T,F,P,L,M` | Chunk lengths along time, frequency, polarization, l and m. 0 is the whole axis. Default `0,4,0,512,512`. |
 | `--shards T,F,P,L,M` | Shard lengths, each a whole number of chunks. Default: not sharded. |
 | `--compressor NAME` | `blosc-zstd` (default, as XRADIO writes), `blosc-lz4`, `blosc-lz4hc`, `blosc-blosclz`, `blosc-zlib`, `zstd` or `none`. |
 | `--clevel N` | Compression level. 0–9 for blosc, 1–22 for zstd. Default 5. |
-| `--compute_mask` | Write a flag that is true where a pixel is NaN. |
-| `--sky_coords` | Also write `right_ascension` and `declination` for every pixel. See below. |
-| `--read_chunks auto` or `T,F,P,M` | How the FITS file is read. See below. |
-| `--read_block_mib N` | With `--read_chunks auto`, the smallest read block. Default 16 MiB. |
-| `--workers N` | Dask workers. Default: every CPU the process may use. |
+| `--compute-mask` | Write a flag that is true where a pixel is NaN. |
+| `--sky-coords` | Also write `right_ascension` and `declination` for every pixel. See below. |
+| `--read-chunks auto` or `T,F,P,M` | How the FITS file is read: 4 lengths, without l, each a whole number of output chunks (or shards). See below. |
+| `--read-block-mib N` | With `--read-chunks auto`, the smallest read block. Default 16 MiB. |
+| `--workers N` | Dask workers. Default: every CPU the process may use. Each worker holds about one read block in memory. |
 | `--progress` | Show a progress bar. |
-| `--dry_run` | Print the read blocks and stop. |
+| `--dry-run` | Check the arguments, print the read blocks and stop. Reads no pixels. |
 | `--version` | Print the versions of fits2zarr and XRADIO. |
+
+The options with a hyphen also take an underscore, as in `--compute_mask`.
 
 The store records the converter that wrote it, in the `converted_by` attribute of its top-level
 `zarr.json`:
@@ -45,9 +49,11 @@ The store records the converter that wrote it, in the `converted_by` attribute o
 
 XRADIO and carta-zarr ignore this attribute.
 
-The store's name always ends in `.img.zarr`, as XRADIO names an image store. It is written as
-`<name>.partial.img.zarr` and renamed when it is complete. A run that
-stops leaves the partial store, not a store under the final name.
+The store's name always ends in `.img.zarr`, as XRADIO names an image store. XRADIO writes it into
+a hidden `.<name>.partial.img.zarr.<random>.writing` directory and moves it to
+`<name>.partial.img.zarr` when it is complete. fits2zarr then checks its schema version and renames
+it. A run that is interrupted leaves no store under the final name. A run that is killed may leave
+the hidden directory, which the next run for the same output removes.
 
 ### What it converts
 
@@ -64,7 +70,7 @@ rows of that axis.
 ### Sky coordinates
 
 By default XRADIO writes `right_ascension` and `declination` for every pixel, as two float64 arrays
-the size of the image. fits2zarr does not write them unless `--sky_coords` is given, because CARTA
+the size of the image. fits2zarr does not write them unless `--sky-coords` is given, because CARTA
 does not read them: carta-zarr takes the sky coordinates from the image's coordinate system.
 
 Uncompressed, the two arrays are 16 bytes a pixel, against 4 for a float32 image. When listing a
@@ -73,14 +79,14 @@ them looks five times larger than it is.
 
 ## How the FITS file is read
 
-With `--read_chunks auto`, each read block:
+With `--read-chunks auto`, each read block:
 
 - holds whole rows of l. A FITS file is row-major, so a narrower block reads the file in short
   strided pieces.
 - holds a whole number of output chunks (or shards) along every other axis, so that `write_image`
-  does not rechunk.
-- is one chunk (or shard) deep, unless that is smaller than `--read_block_mib`. Then it grows along
-  m, then frequency, polarization and time, but leaves at least two blocks for each worker.
+  does not rechunk. Blocks given with `--read-chunks` must be whole numbers of them too.
+- is one chunk (or shard) deep, unless that is smaller than `--read-block-mib`. Then it grows along
+  m, then frequency, polarization and time, but leaves about two blocks for each worker.
 
 Measured on one machine (Intel i7-14700F, 28 threads, local NVMe, warm page cache):
 

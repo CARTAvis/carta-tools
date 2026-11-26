@@ -3,9 +3,9 @@
 # requires-python = ">=3.12"
 # dependencies = [
 #   "xradio[zarr]==1.3.0",
-#   "astropy",
-#   "dask",
-#   "zarr",
+#   "astropy==8.0.3",
+#   "dask==2026.11.0",
+#   "zarr==3.4.2",
 # ]
 #
 # [tool.uv]
@@ -22,7 +22,7 @@ write_image.
 
 XRADIO writes the chunks, shards and compressor asked for. This script chooses the blocks that the
 FITS file is read in. Each block holds whole rows of l, because a FITS file is row-major. Along every
-other axis a block holds a whole number of output chunks (or shards), so that nothing is rechunked.
+other axis a block holds a whole number of output chunks (or shards), so that XRADIO does not rechunk.
 See README.md for the measurements behind these choices.
 """
 
@@ -35,13 +35,17 @@ import os
 import shutil
 import sys
 from contextlib import nullcontext
+from dataclasses import dataclass
 from importlib.metadata import version as package_version
 from pathlib import Path
+from typing import Any
 
 VERSION = "1.0.0"
 SCHEMA_VERSION = "0.0.2"
 
 DIMS = ("time", "frequency", "polarization", "l", "m")
+# l is always read in whole rows, so a read block is given along the other axes only.
+READ_DIMS = ("time", "frequency", "polarization", "m")
 # The order a read block grows in after the whole rows of l. The next-slowest axis comes first, so
 # that a block stays one contiguous run of the file for as long as possible.
 GROW = ("m", "frequency", "polarization", "time")
@@ -49,15 +53,108 @@ GROW = ("m", "frequency", "polarization", "time")
 BLOSC_NAMES = ("zstd", "lz4", "lz4hc", "blosclz", "zlib")
 
 
-def parse_lengths(text: str | None) -> dict[str, int | None] | None:
-    if text is None:
-        return None
-    values = [int(value) for value in text.split(",")]
-    if len(values) != len(DIMS):
-        raise SystemExit(f"expected {len(DIMS)} lengths in (time, frequency, polarization, l, m) order, got {text!r}")
-    if any(value < 0 for value in values):
-        raise SystemExit(f"lengths cannot be negative: {text!r}")
-    return {dim: value or None for dim, value in zip(DIMS, values)}
+def lengths_type(dims: tuple[str, ...]):
+    """Returns an argparse type that reads one length for each of `dims`. 0 means the whole axis."""
+
+    def parse(text: str) -> dict[str, int]:
+        try:
+            values = [int(value) for value in text.split(",")]
+        except ValueError:
+            values = []
+        if len(values) != len(dims) or any(value < 0 for value in values):
+            raise argparse.ArgumentTypeError(
+                f"expected {len(dims)} lengths of 0 or more, in ({', '.join(dims)}) order, got {text!r}"
+            )
+        return dict(zip(dims, values))
+
+    return parse
+
+
+def read_chunks_type(text: str) -> dict[str, int] | None:
+    """Reads --read-chunks: auto gives None, or else one length for each of READ_DIMS."""
+    return None if text.lower() == "auto" else lengths_type(READ_DIMS)(text)
+
+
+def positive(kind):
+    """Returns an argparse type that reads a number above 0."""
+
+    def parse(text: str):
+        try:
+            value = kind(text)
+        except ValueError:
+            value = 0
+        if value <= 0:
+            raise argparse.ArgumentTypeError(f"expected a number above 0, got {text!r}")
+        return value
+
+    return parse
+
+
+def version_line() -> str:
+    return f"fits2zarr {VERSION}, xradio {package_version('xradio')}"
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("file", type=Path, help="Input FITS file")
+    parser.add_argument(
+        "--output",
+        help="Output store, whose name must end in .img.zarr. A name without .zarr gets .img.zarr added. "
+        "A path that ends in / or is an existing directory is a directory to write <input stem>.img.zarr "
+        "into. Default: <input stem>.img.zarr next to the input.",
+    )
+    parser.add_argument("--overwrite", action="store_true", help="Replace the output store if it exists")
+    parser.add_argument(
+        "--chunks",
+        type=lengths_type(DIMS),
+        default="0,4,0,512,512",
+        help="Chunks of the output, in (time, frequency, polarization, l, m) order, 0 for a whole axis "
+        "(default: 0,4,0,512,512).",
+    )
+    parser.add_argument(
+        "--shards",
+        type=lengths_type(DIMS),
+        help="Shards of the output, in the same order, 0 for a whole axis. Each must be a whole number of "
+        "chunks (default: not sharded).",
+    )
+    parser.add_argument(
+        "--compressor",
+        default="blosc-zstd",
+        help="blosc-zstd (default, as XRADIO writes), blosc-lz4, blosc-lz4hc, blosc-blosclz, blosc-zlib, "
+        "zstd or none. Blosc uses byte shuffle.",
+    )
+    parser.add_argument("--clevel", type=int, default=5, help="Compression level (default: 5)")
+    parser.add_argument(
+        "--compute-mask", "--compute_mask", action="store_true", help="Write a flag, true where a pixel is NaN"
+    )
+    parser.add_argument(
+        "--sky-coords",
+        "--sky_coords",
+        action="store_true",
+        help="Also write right_ascension and declination for every pixel, as XRADIO does by default. "
+        "CARTA does not read them.",
+    )
+    parser.add_argument(
+        "--read-chunks",
+        "--read_chunks",
+        type=read_chunks_type,
+        default="auto",
+        help="The blocks the FITS file is read in: auto (default), or 4 lengths in (time, frequency, "
+        "polarization, m) order, 0 for a whole axis. l is always read in whole rows.",
+    )
+    parser.add_argument(
+        "--read-block-mib",
+        "--read_block_mib",
+        type=positive(float),
+        default=16,
+        help="With --read-chunks auto, the smallest read block in MiB (default: 16). A block one output "
+        "chunk (or shard) deep that is smaller grows to reach it.",
+    )
+    parser.add_argument("--workers", type=positive(int), help="Dask workers (default: every usable CPU)")
+    parser.add_argument("--progress", action="store_true", help="Show progress")
+    parser.add_argument("--dry-run", "--dry_run", action="store_true", help="Print the read blocks and stop")
+    parser.add_argument("--version", action="version", version=version_line())
+    return parser.parse_args(argv)
 
 
 def check_header(header) -> int:
@@ -84,28 +181,31 @@ def image_lengths(source: Path) -> dict[str, int]:
     return {dim: xds.sizes[dim] for dim in DIMS}
 
 
+def resolve(given: dict[str, int], lengths: dict[str, int]) -> dict[str, int]:
+    """Replaces 0 with the whole axis, and caps each length at the length of its axis."""
+    return {dim: min(value or lengths[dim], lengths[dim]) for dim, value in given.items()}
+
+
 def read_chunks(
     lengths: dict[str, int],
     itemsize: int,
-    chunks: dict[str, int | None],
-    shards: dict[str, int | None] | None,
+    written: dict[str, int],
     smallest_block_bytes: int,
     workers: int,
 ) -> dict[str, int]:
-    """Returns the dask chunks to read the FITS file in, as open_image takes them.
+    """Returns the blocks to read the FITS file in, along READ_DIMS.
 
-    l is left out, so that every block holds whole rows. Every other axis is a whole number of output
-    chunks, or of shards when the output is sharded.
+    `written` is the output's chunk, or its shard when it is sharded, with no 0 in it. A block is a
+    whole number of them along every axis.
     """
-    written = shards if shards is not None else chunks
-    unit = {dim: min(written.get(dim) or lengths[dim], lengths[dim]) for dim in GROW}
+    unit = {dim: written[dim] for dim in GROW}
     block = dict(unit)
 
     def size(candidate: dict[str, int]) -> int:
         return lengths["l"] * math.prod(candidate.values()) * itemsize
 
     total = lengths["l"] * math.prod(lengths[dim] for dim in GROW) * itemsize
-    # Leave at least two blocks for each worker, so that no worker is idle.
+    # Leave about two blocks for each worker, so that no worker is idle.
     wanted = min(smallest_block_bytes, total // (2 * workers))
     for dim in GROW:
         if size(block) >= wanted:
@@ -115,7 +215,7 @@ def read_chunks(
         block[dim] = min(lengths[dim], min(units, math.ceil(wanted / size(block))) * unit[dim])
         if block[dim] < lengths[dim]:
             break
-    return block
+    return {dim: block[dim] for dim in READ_DIMS}
 
 
 def make_compressor(name: str, level: int):
@@ -174,123 +274,103 @@ def partial_path(output: Path) -> Path:
     return output.with_name(output.name.removesuffix(".img.zarr") + ".partial.img.zarr")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("file", nargs="?", help="Input FITS file")
-    parser.add_argument(
-        "--output",
-        help="Output Zarr. A path that does not end in .zarr is a directory to write <input stem>.zarr into. "
-        "Default: the input's name with a .zarr suffix.",
-    )
-    parser.add_argument("--overwrite", action="store_true", help="Replace the output if it exists")
-    parser.add_argument(
-        "--chunks",
-        default="0,4,0,512,512",
-        help="Chunks of the output, in (time, frequency, polarization, l, m) order, 0 for a whole axis "
-        "(default: 0,4,0,512,512).",
-    )
-    parser.add_argument(
-        "--shards",
-        help="Shards of the output, in the same order, 0 for a whole axis. Each must be a whole number of "
-        "chunks (default: not sharded).",
-    )
-    parser.add_argument(
-        "--compressor",
-        default="blosc-zstd",
-        help="blosc-zstd (default, as XRADIO writes), blosc-lz4, blosc-lz4hc, blosc-blosclz, blosc-zlib, "
-        "zstd or none. Blosc uses byte shuffle.",
-    )
-    parser.add_argument("--clevel", type=int, default=5, help="Compression level (default: 5)")
-    parser.add_argument("--compute_mask", action="store_true", help="Write a flag, true where a pixel is NaN")
-    parser.add_argument(
-        "--sky_coords",
-        action="store_true",
-        help="Also write right_ascension and declination for every pixel, as XRADIO does by default. "
-        "CARTA does not read them.",
-    )
-    parser.add_argument(
-        "--read_chunks",
-        default="auto",
-        help="The blocks the FITS file is read in: auto (default), or (time, frequency, polarization, m) "
-        "lengths, 0 for a whole axis. l is always read in whole rows.",
-    )
-    parser.add_argument(
-        "--read_block_mib",
-        type=float,
-        default=16,
-        help="With --read_chunks auto, the smallest read block in MiB (default: 16). A block one output "
-        "chunk (or shard) deep that is smaller grows to reach it.",
-    )
-    parser.add_argument("--workers", type=int, default=None, help="Dask workers (default: every usable CPU)")
-    parser.add_argument("--progress", action="store_true", help="Show progress")
-    parser.add_argument("--dry_run", action="store_true", help="Print the read chunks and stop")
-    parser.add_argument("--version", action="store_true", help="Print the versions of fits2zarr and XRADIO")
-    args = parser.parse_args()
-
-    if args.version:
-        print(f"fits2zarr {VERSION}, xradio {package_version('xradio')}")
+def check_replaceable(output: Path, overwrite: bool) -> None:
+    """Refuses an output that exists, unless --overwrite is given and the output is a Zarr store."""
+    if not output.exists() and not output.is_symlink():
         return
-    if args.file is None:
-        parser.error("the following arguments are required: file")
+    if output.is_symlink() or not output.is_dir():
+        raise SystemExit(f"{output} exists and is not a directory. Remove it first.")
+    if not overwrite:
+        raise SystemExit(f"{output} exists. Pass --overwrite to replace it.")
+    if not (output / "zarr.json").exists():
+        raise SystemExit(f"{output} exists and is not a Zarr store, so it is not replaced. Remove it first.")
 
+
+@dataclass
+class Plan:
+    source: Path
+    output: Path
+    lengths: dict[str, int]
+    itemsize: int
+    chunks: dict[str, int]
+    shards: dict[str, int] | None
+    read: dict[str, int]
+    workers: int
+    compressor: Any
+
+    def summary(self) -> str:
+        blocks = math.prod(math.ceil(self.lengths[dim] / self.read[dim]) for dim in READ_DIMS)
+        block_mib = self.lengths["l"] * math.prod(self.read.values()) * self.itemsize / 2**20
+        return (
+            f"shape {' x '.join(f'{dim}={self.lengths[dim]}' for dim in DIMS)}; reading whole rows of l in "
+            f"{', '.join(f'{dim}={self.read[dim]}' for dim in GROW)}: {blocks} blocks of {block_mib:.1f} MiB, "
+            f"{self.workers} workers"
+        )
+
+
+def plan(args: argparse.Namespace) -> Plan:
+    """Checks the arguments against the image, and chooses the read blocks. Reads no pixels."""
     from astropy.io import fits
 
-    source = Path(args.file)
+    source = args.file
+    if source.is_dir():
+        raise SystemExit(f"{source} is a directory, not a FITS file")
     if not source.is_file():
         raise SystemExit(f"{source} does not exist")
-    chunks = parse_lengths(args.chunks)
-    shards = parse_lengths(args.shards)
-    if shards is not None:
-        for dim in DIMS:
-            if chunks[dim] and shards[dim] and shards[dim] % chunks[dim]:
-                raise SystemExit(f"shard {shards[dim]} along {dim} is not a whole number of chunks {chunks[dim]}")
     compressor = make_compressor(args.compressor.lower(), args.clevel)
-
     output = output_path(source, args.output)
-    if output.exists() and not args.overwrite:
-        raise SystemExit(f"{output} exists. Pass --overwrite to replace it.")
+    if not args.dry_run:
+        check_replaceable(output, args.overwrite)
 
-    workers = args.workers or cpu_count()
     lengths = image_lengths(source)
     itemsize = check_header(fits.getheader(source, 0))
-    if args.read_chunks == "auto":
-        read = read_chunks(lengths, itemsize, chunks, shards, int(args.read_block_mib * 2**20), workers)
-    else:
-        values = [int(value) for value in args.read_chunks.split(",")]
-        if len(values) != 4:
-            raise SystemExit("--read_chunks takes (time, frequency, polarization, m) lengths")
-        read = {dim: value or lengths[dim] for dim, value in zip(("time", "frequency", "polarization", "m"), values)}
-    blocks = math.prod(math.ceil(lengths[dim] / read[dim]) for dim in read)
-    block_mib = lengths["l"] * math.prod(read.values()) * itemsize / 2**20
-    print(f"fits2zarr {VERSION}, xradio {package_version('xradio')}", file=sys.stderr)
-    print(
-        f"shape {' x '.join(f'{dim}={lengths[dim]}' for dim in DIMS)}; reading whole rows of l in "
-        f"{', '.join(f'{dim}={read[dim]}' for dim in GROW)}: {blocks} blocks of {block_mib:.1f} MiB, "
-        f"{workers} workers",
-        file=sys.stderr,
-    )
-    if args.dry_run:
-        return
+    chunks = resolve(args.chunks, lengths)
+    shards = None if args.shards is None else resolve(args.shards, lengths)
+    if shards is not None:
+        for dim in DIMS:
+            if shards[dim] % chunks[dim]:
+                raise SystemExit(
+                    f"the shard along {dim} ({shards[dim]}) is not a whole number of chunks ({chunks[dim]})"
+                )
+    written = shards or chunks
 
+    workers = args.workers or cpu_count()
+    if args.read_chunks is None:
+        read = read_chunks(lengths, itemsize, written, int(args.read_block_mib * 2**20), workers)
+    else:
+        read = resolve(args.read_chunks, lengths)
+        for dim in READ_DIMS:
+            # A block that is not a whole number of chunks makes XRADIO rechunk, which is slow.
+            if read[dim] % written[dim] and read[dim] != lengths[dim]:
+                kind = "shards" if shards else "chunks"
+                raise SystemExit(
+                    f"the read block along {dim} ({read[dim]}) is not a whole number of {kind} ({written[dim]})"
+                )
+    return Plan(source, output, lengths, itemsize, chunks, shards, read, workers, compressor)
+
+
+def write_store(xds, plan: Plan, overwrite: bool, progress: bool, converted_by: dict[str, str]) -> None:
+    """Writes `xds` as the plan's output. The store gets its name only after its schema is checked."""
     import dask
     from dask.diagnostics import ProgressBar
-    from xradio.image import open_image, write_image
+    from xradio.image import write_image
 
-    # write_image names a store *.img.zarr. Write it under a partial name, so that a run that stops
-    # leaves no store under the final name, and move it there when it is complete.
-    partial = partial_path(output)
+    # write_image writes into a hidden .<name>.<random>.writing directory and moves it into place. A
+    # killed run leaves that directory behind, so remove what an earlier run left.
+    partial = partial_path(plan.output)
     shutil.rmtree(partial, ignore_errors=True)
-    xds = open_image(str(source), chunks=read, compute_mask=args.compute_mask, do_sky_coords=args.sky_coords)
-    # Record what wrote the store, so that a store can be traced to the converter that made it.
-    xds.attrs["converted_by"] = {"tool": "fits2zarr", "version": VERSION, "xradio": package_version("xradio")}
-    with dask.config.set(num_workers=workers), ProgressBar() if args.progress else nullcontext():
+    for leftover in partial.parent.glob(f".{partial.name[:100]}.*.writing"):
+        shutil.rmtree(leftover, ignore_errors=True)
+
+    xds.attrs["converted_by"] = converted_by
+    with dask.config.set(num_workers=plan.workers), ProgressBar() if progress else nullcontext():
         [written] = write_image(
             xds,
             str(partial),
             out_format="zarr",
-            chunks={dim: chunks[dim] or -1 for dim in DIMS},
-            shards=None if shards is None else {dim: shards[dim] or -1 for dim in DIMS},
-            compressor=compressor,
+            chunks=plan.chunks,
+            shards=plan.shards,
+            compressor=plan.compressor,
         )
 
     attributes = json.loads((Path(written) / "zarr.json").read_text()).get("attributes", {})
@@ -298,10 +378,30 @@ def main() -> None:
         raise SystemExit(
             f"{written} names schema {attributes.get('schema_version')!r}, not {SCHEMA_VERSION}; it is left there"
         )
-    if output.exists():
-        shutil.rmtree(output)
-    Path(written).rename(output)
-    print(f"wrote {output}", file=sys.stderr)
+    # Check again, because the output may have appeared while the store was written.
+    check_replaceable(plan.output, overwrite)
+    if plan.output.exists():
+        shutil.rmtree(plan.output)
+    Path(written).rename(plan.output)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    the_plan = plan(args)
+    print(version_line(), file=sys.stderr)
+    print(the_plan.summary(), file=sys.stderr)
+    if args.dry_run:
+        return
+
+    from xradio.image import open_image
+
+    xds = open_image(
+        str(the_plan.source), chunks=the_plan.read, compute_mask=args.compute_mask, do_sky_coords=args.sky_coords
+    )
+    # Record what wrote the store, so that a store can be traced to the converter that made it.
+    converted_by = {"tool": "fits2zarr", "version": VERSION, "xradio": package_version("xradio")}
+    write_store(xds, the_plan, args.overwrite, args.progress, converted_by)
+    print(f"wrote {the_plan.output}", file=sys.stderr)
 
 
 if __name__ == "__main__":

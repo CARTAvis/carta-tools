@@ -12,10 +12,10 @@ resolution-markers = [
 
 [manifest]
 requirements = [
-    { name = "astropy" },
-    { name = "dask" },
+    { name = "astropy", specifier = "==8.0.3" },
+    { name = "dask", specifier = "==2026.11.0" },
     { name = "xradio", extras = ["zarr"], specifier = "==1.3.0" },
-    { name = "zarr" },
+    { name = "zarr", specifier = "==3.4.2" },
 ]
 
 [[package]]

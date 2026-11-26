@@ -30,7 +30,7 @@ jobs:
   fits2zarr:
     name: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 45
     env:
       CARTA_ZARR_REF: v0.4.0
     steps:

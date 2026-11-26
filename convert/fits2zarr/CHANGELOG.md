@@ -13,11 +13,13 @@ these changes.
 ### Added
 * The store records the fits2zarr and XRADIO versions in the `converted_by` attribute of its
   top-level `zarr.json`, and each run prints them.
-* `--overwrite`. Without it, an existing output is an error.
-* `--sky_coords` writes `right_ascension` and `declination` for every pixel, as XRADIO does by default.
+* `--overwrite`. Without it, an existing output is an error. It replaces only a Zarr store.
+* `--sky-coords` writes `right_ascension` and `declination` for every pixel, as XRADIO does by default.
 * `--version` prints the versions of fits2zarr and XRADIO.
 
 ### Changed
+* Options are spelled with hyphens, as in `--compute-mask` and `--dry-run`. The spellings with an
+  underscore still work.
 * The output's name always ends in `.img.zarr`, as XRADIO names an image store: `<input stem>.img.zarr`
   by default, and `name.img.zarr` for `--output name`. `--output name.zarr` is refused. `--output`
   names a directory only when it ends in `/` or is an existing directory.
@@ -26,10 +28,15 @@ these changes.
 * `--compressor` takes `blosc-<name>`, `zstd` or `none`, as carta-zarr's test-set builder passes it.
   `--codec` is removed.
 * `--workers` defaults to the CPUs that the process may use, not every CPU of the machine.
-* The store is written under a partial name and renamed when it is complete, so a run that stops
-  leaves no store under the final name.
+* The store is renamed to its final name only when it is complete and its schema is checked. A run
+  removes the hidden directory that a killed run for the same output left.
+* `--dry-run` works when the output exists, and reads no pixels.
 
 ### Fixed
+* Bad option values are refused with a message: lengths that are not numbers or are negative,
+  `--workers` and `--read-block-mib` of 0 or less, shards that are not whole chunks once 0 is read as
+  the whole axis, and `--read-chunks` blocks that are not whole chunks.
+* `--read-chunks` lengths are capped at the length of their axis, so the printed block size is right.
 * A FITS file that XRADIO cannot convert is refused with XRADIO's message before any pixel is read,
   instead of failing part-way. So is an image outside the primary HDU, or one whose first axis is
   not RA.
