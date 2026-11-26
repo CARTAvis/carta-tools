@@ -27,9 +27,9 @@ these changes.
   leaves no store under the final name.
 
 ### Fixed
-* FITS layouts that cannot be converted are refused with a message instead of converted wrongly:
-  an image outside the primary HDU, a first axis that is not the celestial longitude, two axes of
-  the same kind, and an unknown CTYPE.
+* A FITS file that XRADIO cannot convert is refused with XRADIO's message before any pixel is read,
+  instead of failing part-way. So is an image outside the primary HDU, or one whose first axis is
+  not RA.
 * The store is checked for schema 0.0.2 before it is renamed.
 
 [1.0.0]: https://github.com/CARTAvis/carta-tools/releases/tag/fits2zarr-v1.0.0

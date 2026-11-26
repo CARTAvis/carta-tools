@@ -46,9 +46,6 @@ DIMS = ("time", "frequency", "polarization", "l", "m")
 # that a block stays one contiguous run of the file for as long as possible.
 GROW = ("m", "frequency", "polarization", "time")
 
-LONGITUDE = ("RA", "GLON", "ELON", "SLON")
-LATITUDE = ("DEC", "GLAT", "ELAT", "SLAT")
-SPECTRAL = ("FREQ", "ENER", "WAVN", "VRAD", "WAVE", "VOPT", "ZOPT", "AWAV", "VELO", "BETA", "FELO")
 BLOSC_NAMES = ("zstd", "lz4", "lz4hc", "blosclz", "zlib")
 
 
@@ -63,43 +60,28 @@ def parse_lengths(text: str | None) -> dict[str, int | None] | None:
     return {dim: value or None for dim, value in zip(DIMS, values)}
 
 
-def axis_dim(ctype: str) -> str:
-    """The XRADIO dimension that a FITS axis becomes, from its CTYPE."""
-    name = ctype.upper().split("-")[0]
-    if name in LONGITUDE:
-        return "l"
-    if name in LATITUDE:
-        return "m"
-    if name == "STOKES":
-        return "polarization"
-    if name in SPECTRAL:
-        return "frequency"
-    raise SystemExit(f"cannot convert an axis with CTYPE {ctype!r}")
-
-
-def axis_lengths(header) -> tuple[dict[str, int], int]:
-    """The length of each dimension, from the CTYPEs of a FITS header, and the bytes of one pixel."""
-    naxis = header.get("NAXIS", 0)
-    if naxis < 2:
+def check_header(header) -> int:
+    """Checks what XRADIO does not check, and returns the bytes of one pixel."""
+    if header.get("NAXIS", 0) < 2:
         raise SystemExit("the primary HDU holds no image; an image in an extension is not supported")
-    lengths = {dim: 1 for dim in DIMS}
-    seen: dict[str, int] = {}
-    for axis in range(1, naxis + 1):
-        dim = axis_dim(str(header.get(f"CTYPE{axis}", "")))
-        if dim in seen:
-            raise SystemExit(f"axes {seen[dim]} and {axis} are both {dim}")
-        seen[dim] = axis
-        lengths[dim] = header[f"NAXIS{axis}"]
-    # The read blocks hold whole rows of the first FITS axis, and treat that axis as l.
-    if seen.get("l") != 1:
-        raise SystemExit("the first FITS axis must be the celestial longitude (RA)")
+    # The read blocks hold whole rows of the first FITS axis, so that axis must be l.
+    if not str(header.get("CTYPE1", "")).upper().startswith("RA"):
+        raise SystemExit(f"the first FITS axis must be RA, not {header.get('CTYPE1')!r}")
+    return abs(header["BITPIX"]) // 8
 
-    bitpix = header["BITPIX"]
-    itemsize = abs(bitpix) // 8
-    # astropy reads scaled integers as floats. The size only sets how large the read blocks are.
-    if bitpix > 0 and (header.get("BSCALE", 1) != 1 or header.get("BZERO", 0) != 0):
-        itemsize = 4 if bitpix <= 16 else 8
-    return lengths, itemsize
+
+def image_lengths(source: Path) -> dict[str, int]:
+    """Returns the length of each dimension, from XRADIO itself.
+
+    open_image reads no pixels here. It refuses what XRADIO cannot convert, such as an unsupported axis.
+    """
+    from xradio.image import open_image
+
+    try:
+        xds = open_image(str(source), do_sky_coords=False)
+    except Exception as error:
+        raise SystemExit(f"XRADIO cannot convert {source}: {error}") from error
+    return {dim: xds.sizes[dim] for dim in DIMS}
 
 
 def read_chunks(
@@ -250,7 +232,8 @@ def main() -> None:
         raise SystemExit(f"{output} exists. Pass --overwrite to replace it.")
 
     workers = args.workers or cpu_count()
-    lengths, itemsize = axis_lengths(fits.getheader(source, 0))
+    lengths = image_lengths(source)
+    itemsize = check_header(fits.getheader(source, 0))
     if args.read_chunks == "auto":
         read = read_chunks(lengths, itemsize, chunks, shards, int(args.read_block_mib * 2**20), workers)
     else:

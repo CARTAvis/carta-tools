@@ -72,36 +72,16 @@ def cube(seed: int = 0, shape=(1, 8, 48, 64)) -> np.ndarray:
 # Unit tests
 
 
-def test_axis_dim_names_the_xradio_dimension():
-    assert fits2zarr.axis_dim("RA---SIN") == "l"
-    assert fits2zarr.axis_dim("GLAT-CAR") == "m"
-    assert fits2zarr.axis_dim("STOKES") == "polarization"
-    assert fits2zarr.axis_dim("VRAD") == "frequency"
-    assert fits2zarr.axis_dim("FREQ-LSR") == "frequency"
-    with pytest.raises(SystemExit, match="CTYPE"):
-        fits2zarr.axis_dim("LINEAR")
+def test_check_header_reads_the_pixel_size():
+    assert fits2zarr.check_header(header(("RA---SIN", 64), ("DEC--SIN", 48), ("FREQ", 8))) == 4
+    assert fits2zarr.check_header(header(("RA---SIN", 64), ("DEC--SIN", 48), bitpix=16)) == 2
 
 
-def test_axis_lengths_reads_the_header():
-    lengths, itemsize = fits2zarr.axis_lengths(header(("RA---SIN", 64), ("DEC--SIN", 48), ("FREQ", 8), ("STOKES", 1)))
-    assert lengths == {"time": 1, "frequency": 8, "polarization": 1, "l": 64, "m": 48}
-    assert itemsize == 4
-
-
-def test_axis_lengths_refuses_what_it_cannot_convert():
-    with pytest.raises(SystemExit, match="both frequency"):
-        fits2zarr.axis_lengths(header(("RA---SIN", 4), ("DEC--SIN", 4), ("FREQ", 2), ("VRAD", 2)))
-    with pytest.raises(SystemExit, match="first FITS axis"):
-        fits2zarr.axis_lengths(header(("DEC--SIN", 4), ("RA---SIN", 4)))
+def test_check_header_refuses_what_the_read_blocks_cannot_handle():
+    with pytest.raises(SystemExit, match="first FITS axis must be RA"):
+        fits2zarr.check_header(header(("DEC--SIN", 4), ("RA---SIN", 4)))
     with pytest.raises(SystemExit, match="extension"):
-        fits2zarr.axis_lengths(header())
-
-
-def test_axis_lengths_sizes_scaled_integers_as_floats():
-    h = header(("RA---SIN", 4), ("DEC--SIN", 4), bitpix=16)
-    assert fits2zarr.axis_lengths(h)[1] == 2
-    h["BSCALE"] = 0.5
-    assert fits2zarr.axis_lengths(h)[1] == 4
+        fits2zarr.check_header(header())
 
 
 def test_read_chunks_grows_a_small_block_along_m_first():
@@ -199,6 +179,16 @@ def test_writes_sky_coordinates_only_when_asked(tmp_path):
     assert result.returncode == 0, result.stderr
     assert node(tmp_path / "cube.zarr", "right_ascension")["shape"] == [64, 48]
     assert node(tmp_path / "cube.zarr", "declination")["shape"] == [64, 48]
+
+
+def test_refuses_what_xradio_cannot_convert(tmp_path):
+    write_fits(tmp_path / "galactic.fits", cube())
+    with fits.open(tmp_path / "galactic.fits", mode="update") as hdul:
+        hdul[0].header["CTYPE1"], hdul[0].header["CTYPE2"] = "GLON-CAR", "GLAT-CAR"
+    result = convert(str(tmp_path / "galactic.fits"))
+    assert result.returncode != 0 and "XRADIO cannot convert" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr
+    assert not list(tmp_path.glob("*.zarr"))
 
 
 def test_refuses_to_replace_an_output_without_overwrite(tmp_path):

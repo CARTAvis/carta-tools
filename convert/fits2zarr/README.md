@@ -50,9 +50,15 @@ stops leaves the partial store, not a store under the final name.
 
 ### What it converts
 
-- The image must be in the primary HDU. The first axis must be the celestial longitude (RA, GLON, …).
-- Other axes: the latitude, one spectral axis (FREQ, VRAD, VOPT, WAVE, …) and STOKES.
-- Anything else is refused with a message, instead of being converted wrongly.
+fits2zarr converts what XRADIO's FITS reader converts. Before it reads any pixels, it opens the image
+with XRADIO and stops with XRADIO's message if XRADIO refuses it. XRADIO 1.3.0 refuses, for example:
+
+- celestial axes other than RA and DEC, such as GLON and GLAT;
+- spectral axes other than FREQ, VRAD, VOPT and FELO;
+- scaled pixels (BSCALE or BZERO set), including unsigned 16-bit images.
+
+fits2zarr also needs the image in the primary HDU, with RA as the first axis, because it reads whole
+rows of that axis.
 
 ### Sky coordinates
 
