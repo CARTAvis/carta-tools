@@ -33,7 +33,7 @@ These repositories are not listed there:
 **Releases and packaging**
 - [carta](https://github.com/CARTAvis/carta): release packages, and where users report bugs and request features
 - [carta-package](https://github.com/CARTAvis/carta-package): builds the release packages
-- [homebrew-tap](https://github.com/CARTAvis/homebrew-tap): the Homebrew formulae
+- [homebrew-tap](https://github.com/CARTAvis/homebrew-tap): the Homebrew formula for fits2idia. CARTA itself is no longer installed with Homebrew since v6.0.
 
 **Backend dependencies**
 - [carta-casacore](https://github.com/CARTAvis/carta-casacore): the casacore build that the backend uses, with CASA image analysis
