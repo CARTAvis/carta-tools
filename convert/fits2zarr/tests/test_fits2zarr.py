@@ -139,14 +139,22 @@ def test_check_header_reads_the_pixel_size():
 def test_check_header_refuses_what_the_read_blocks_cannot_handle():
     with pytest.raises(SystemExit, match="first FITS axis must be RA"):
         fits2zarr.check_header(header(("DEC--SIN", 4), ("RA---SIN", 4)))
-    with pytest.raises(SystemExit, match="extension"):
-        fits2zarr.check_header(header())
 
 
 def test_resolve_takes_whole_axes_and_caps_lengths():
     lengths = {"time": 1, "frequency": 8, "polarization": 1, "l": 64, "m": 48}
     given = {"time": 0, "frequency": 100, "polarization": 0, "l": 32, "m": 0}
     assert fits2zarr.resolve(given, lengths) == {"time": 1, "frequency": 8, "polarization": 1, "l": 32, "m": 48}
+
+
+def test_resolve_shards_rounds_whole_axes_up_to_whole_chunks():
+    lengths = {"time": 1, "frequency": 8, "polarization": 1, "l": 64, "m": 48}
+    chunks = {"time": 1, "frequency": 3, "polarization": 1, "l": 32, "m": 32}
+    given = {"time": 0, "frequency": 0, "polarization": 0, "l": 64, "m": 64}
+    shards = fits2zarr.resolve_shards(given, chunks, lengths)
+    assert shards == {"time": 1, "frequency": 9, "polarization": 1, "l": 64, "m": 64}
+    with pytest.raises(SystemExit, match="shard along l \\(48\\) is not a whole number of chunks \\(32\\)"):
+        fits2zarr.resolve_shards({**given, "l": 48}, chunks, lengths)
 
 
 def test_read_chunks_grows_a_small_block_along_m_first():
@@ -184,6 +192,7 @@ def test_output_path_always_ends_in_img_zarr(tmp_path):
         "name.img.zarr": tmp_path / "name.img.zarr",
         "out/": tmp_path / "out" / "cube.img.zarr",
         "existing": tmp_path / "existing" / "cube.img.zarr",
+        "dir.zarr/": tmp_path / "dir.zarr" / "cube.img.zarr",
     }
     for requested, expected in cases.items():
         argument = None if requested is None else str(tmp_path) + "/" + requested
@@ -191,6 +200,7 @@ def test_output_path_always_ends_in_img_zarr(tmp_path):
     with pytest.raises(SystemExit, match="must end in .img.zarr.*name.img.zarr"):
         fits2zarr.output_path(source, str(tmp_path / "name.zarr"))
     assert fits2zarr.partial_path(tmp_path / "cube.img.zarr") == tmp_path / "cube.partial.img.zarr"
+    assert fits2zarr.partial_path(tmp_path / "UP.IMG.ZARR") == tmp_path / "UP.partial.img.zarr"
 
 
 def test_check_replaceable_replaces_only_a_zarr_store_with_overwrite(tmp_path):
@@ -200,9 +210,10 @@ def test_check_replaceable_replaces_only_a_zarr_store_with_overwrite(tmp_path):
     (tmp_path / "plain.img.zarr").mkdir()
     (tmp_path / "store.img.zarr").mkdir()
     (tmp_path / "store.img.zarr" / "zarr.json").write_text("{}")
-    for name in ("file", "link"):
-        with pytest.raises(SystemExit, match="not a directory"):
-            fits2zarr.check_replaceable(tmp_path / f"{name}.img.zarr", overwrite=True)
+    with pytest.raises(SystemExit, match="not a directory"):
+        fits2zarr.check_replaceable(tmp_path / "file.img.zarr", overwrite=True)
+    with pytest.raises(SystemExit, match="symbolic link"):
+        fits2zarr.check_replaceable(tmp_path / "link.img.zarr", overwrite=True)
     with pytest.raises(SystemExit, match="not a Zarr store"):
         fits2zarr.check_replaceable(tmp_path / "plain.img.zarr", overwrite=True)
     with pytest.raises(SystemExit, match="--overwrite"):
@@ -212,10 +223,9 @@ def test_check_replaceable_replaces_only_a_zarr_store_with_overwrite(tmp_path):
 
 def test_plan_refuses_shards_that_are_not_whole_chunks(tmp_path):
     write_fits(tmp_path / "cube.fits", cube())
-    # 0 is the whole axis, so these are 4 against 8 and 8 against 3 along frequency.
-    for chunks, shards in (("0,0,0,0,0", "0,4,0,0,0"), ("0,3,0,0,0", "0,0,0,0,0")):
-        message = refusal(tmp_path / "cube.fits", "--chunks", chunks, "--shards", shards)
-        assert "not a whole number of chunks" in message
+    # A chunk of 0 is the whole frequency axis, 8 channels, so a shard of 4 is not whole chunks.
+    message = refusal(tmp_path / "cube.fits", "--chunks", "0,0,0,0,0", "--shards", "0,4,0,0,0")
+    assert "shard along frequency (4) is not a whole number of chunks (8)" in message
 
 
 def test_plan_refuses_read_blocks_that_are_not_whole_chunks(tmp_path):
@@ -297,6 +307,21 @@ def test_writes_a_flag_and_shards_with_zstd(tmp_path):
     np.testing.assert_array_equal(sky(store, "FLAG_SKY"), np.isnan(data))
 
 
+def test_keeps_shards_longer_than_the_axis(tmp_path):
+    expected = write_fits(tmp_path / "cube.fits", cube(5))
+    run(tmp_path / "cube.fits", "--chunks", "0,3,0,32,32", "--shards", "0,0,0,64,64")
+    array = node(tmp_path / "cube.img.zarr", "SKY")
+    # The shard along frequency is the whole axis, 8 channels, rounded up to 3 chunks of 3.
+    assert array["chunk_grid"]["configuration"]["chunk_shape"] == [1, 9, 1, 64, 64]
+    assert array["codecs"][0]["configuration"]["chunk_shape"] == [1, 3, 1, 32, 32]
+    np.testing.assert_array_equal(sky(tmp_path / "cube.img.zarr"), expected)
+
+    # Without shards, XRADIO itself cuts a chunk longer than its axis to the axis.
+    run(tmp_path / "cube.fits", "--output", tmp_path / "default", "--chunks", "0,4,0,512,512")
+    chunk_shape = node(tmp_path / "default.img.zarr", "SKY")["chunk_grid"]["configuration"]["chunk_shape"]
+    assert chunk_shape == [1, 4, 1, 64, 48]
+
+
 @pytest.mark.parametrize(
     "shape, stokes_first",
     [((48, 64), False), ((4, 8, 48, 64), False), ((8, 4, 48, 64), True)],
@@ -344,6 +369,17 @@ def test_removes_what_a_killed_run_left(tmp_path):
     run(tmp_path / "cube.fits")
     assert not leftover.exists() and not (tmp_path / "cube.partial.img.zarr").exists()
     assert (tmp_path / "cube.img.zarr").is_dir()
+
+
+def test_removes_only_its_own_leftover_when_the_name_has_glob_characters(tmp_path):
+    write_fits(tmp_path / "cube.fits", cube())
+    own = tmp_path / ".c[1]x.partial.img.zarr.abc123.writing"
+    other = tmp_path / ".c1x.partial.img.zarr.abc123.writing"
+    own.mkdir()
+    other.mkdir()
+    run(tmp_path / "cube.fits", "--output", tmp_path / "c[1]x")
+    assert not own.exists() and other.exists()
+    assert (tmp_path / "c[1]x.img.zarr").is_dir()
 
 
 def test_keeps_a_store_of_another_schema_under_its_partial_name(tmp_path, monkeypatch):

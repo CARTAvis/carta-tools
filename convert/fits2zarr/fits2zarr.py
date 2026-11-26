@@ -29,6 +29,7 @@ See README.md for the measurements behind these choices.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import math
 import os
@@ -114,8 +115,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--shards",
         type=lengths_type(DIMS),
-        help="Shards of the output, in the same order, 0 for a whole axis. Each must be a whole number of "
-        "chunks (default: not sharded).",
+        help="Shards of the output, in the same order. Each must be a whole number of chunks. 0 is the whole "
+        "axis, rounded up to whole chunks (default: not sharded).",
     )
     parser.add_argument(
         "--compressor",
@@ -159,8 +160,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def check_header(header) -> int:
     """Checks what XRADIO does not check, and returns the bytes of one pixel."""
-    if header.get("NAXIS", 0) < 2:
-        raise SystemExit("the primary HDU holds no image; an image in an extension is not supported")
     # The read blocks hold whole rows of the first FITS axis, so that axis must be l.
     if not str(header.get("CTYPE1", "")).upper().startswith("RA"):
         raise SystemExit(f"the first FITS axis must be RA, not {header.get('CTYPE1')!r}")
@@ -186,6 +185,19 @@ def resolve(given: dict[str, int], lengths: dict[str, int]) -> dict[str, int]:
     return {dim: min(value or lengths[dim], lengths[dim]) for dim, value in given.items()}
 
 
+def resolve_shards(given: dict[str, int], chunks: dict[str, int], lengths: dict[str, int]) -> dict[str, int]:
+    """Replaces 0 in `given` with the whole axis, rounded up to whole chunks, and refuses a shard that is
+    not a whole number of chunks. A shard may be longer than its axis, as a chunk may."""
+    shards = {}
+    for dim, value in given.items():
+        if value == 0:
+            value = math.ceil(lengths[dim] / chunks[dim]) * chunks[dim]
+        elif value % chunks[dim]:
+            raise SystemExit(f"the shard along {dim} ({value}) is not a whole number of chunks ({chunks[dim]})")
+        shards[dim] = value
+    return shards
+
+
 def read_chunks(
     lengths: dict[str, int],
     itemsize: int,
@@ -198,7 +210,7 @@ def read_chunks(
     `written` is the output's chunk, or its shard when it is sharded, with no 0 in it. A block is a
     whole number of them along every axis.
     """
-    unit = {dim: written[dim] for dim in GROW}
+    unit = {dim: min(written[dim], lengths[dim]) for dim in GROW}
     block = dict(unit)
 
     def size(candidate: dict[str, int]) -> int:
@@ -258,7 +270,7 @@ def output_path(source: Path, requested: str | None) -> Path:
     output = Path(requested)
     name = output.name.lower()
     is_directory = requested.endswith(("/", os.sep)) or (output.is_dir() and not (output / "zarr.json").exists())
-    if is_directory and not name.endswith(".zarr"):
+    if is_directory:
         return (output / f"{source.stem}.img.zarr").absolute()
     if name.endswith(".img.zarr"):
         return output.absolute()
@@ -271,14 +283,17 @@ def output_path(source: Path, requested: str | None) -> Path:
 
 def partial_path(output: Path) -> Path:
     """Returns where the store is written before it is renamed."""
-    return output.with_name(output.name.removesuffix(".img.zarr") + ".partial.img.zarr")
+    stem = output.name[: -len(".img.zarr")] if output.name.lower().endswith(".img.zarr") else output.name
+    return output.with_name(f"{stem}.partial.img.zarr")
 
 
 def check_replaceable(output: Path, overwrite: bool) -> None:
     """Refuses an output that exists, unless --overwrite is given and the output is a Zarr store."""
     if not output.exists() and not output.is_symlink():
         return
-    if output.is_symlink() or not output.is_dir():
+    if output.is_symlink():
+        raise SystemExit(f"{output} is a symbolic link, which is not replaced. Remove it first.")
+    if not output.is_dir():
         raise SystemExit(f"{output} exists and is not a directory. Remove it first.")
     if not overwrite:
         raise SystemExit(f"{output} exists. Pass --overwrite to replace it.")
@@ -324,14 +339,9 @@ def plan(args: argparse.Namespace) -> Plan:
 
     lengths = image_lengths(source)
     itemsize = check_header(fits.getheader(source, 0))
-    chunks = resolve(args.chunks, lengths)
-    shards = None if args.shards is None else resolve(args.shards, lengths)
-    if shards is not None:
-        for dim in DIMS:
-            if shards[dim] % chunks[dim]:
-                raise SystemExit(
-                    f"the shard along {dim} ({shards[dim]}) is not a whole number of chunks ({chunks[dim]})"
-                )
+    # A chunk longer than its axis is kept as given. 0 is the whole axis.
+    chunks = {dim: value or lengths[dim] for dim, value in args.chunks.items()}
+    shards = None if args.shards is None else resolve_shards(args.shards, chunks, lengths)
     written = shards or chunks
 
     workers = args.workers or cpu_count()
@@ -341,7 +351,7 @@ def plan(args: argparse.Namespace) -> Plan:
         read = resolve(args.read_chunks, lengths)
         for dim in READ_DIMS:
             # A block that is not a whole number of chunks makes XRADIO rechunk, which is slow.
-            if read[dim] % written[dim] and read[dim] != lengths[dim]:
+            if read[dim] % min(written[dim], lengths[dim]) and read[dim] != lengths[dim]:
                 kind = "shards" if shards else "chunks"
                 raise SystemExit(
                     f"the read block along {dim} ({read[dim]}) is not a whole number of {kind} ({written[dim]})"
@@ -356,11 +366,13 @@ def write_store(xds, plan: Plan, overwrite: bool, progress: bool, converted_by: 
     from xradio.image import write_image
 
     # write_image writes into a hidden .<name>.<random>.writing directory and moves it into place. A
-    # killed run leaves that directory behind, so remove what an earlier run left.
+    # killed run leaves that directory behind, so remove what an earlier run left. XRADIO cuts the
+    # name to 100 characters, so a longer name could match another output's directory. It is skipped.
     partial = partial_path(plan.output)
     shutil.rmtree(partial, ignore_errors=True)
-    for leftover in partial.parent.glob(f".{partial.name[:100]}.*.writing"):
-        shutil.rmtree(leftover, ignore_errors=True)
+    if len(partial.name) < 100:
+        for leftover in partial.parent.glob(f".{glob.escape(partial.name)}.*.writing"):
+            shutil.rmtree(leftover, ignore_errors=True)
 
     xds.attrs["converted_by"] = converted_by
     with dask.config.set(num_workers=plan.workers), ProgressBar() if progress else nullcontext():
@@ -379,7 +391,10 @@ def write_store(xds, plan: Plan, overwrite: bool, progress: bool, converted_by: 
             f"{written} names schema {attributes.get('schema_version')!r}, not {SCHEMA_VERSION}; it is left there"
         )
     # Check again, because the output may have appeared while the store was written.
-    check_replaceable(plan.output, overwrite)
+    try:
+        check_replaceable(plan.output, overwrite)
+    except SystemExit as error:
+        raise SystemExit(f"{error} The new store is left at {written}.") from None
     if plan.output.exists():
         shutil.rmtree(plan.output)
     Path(written).rename(plan.output)

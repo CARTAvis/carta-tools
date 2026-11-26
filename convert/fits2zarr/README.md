@@ -26,7 +26,7 @@ uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --com
 | `--output PATH` | The output store, whose name must end in `.img.zarr`. `name` gives `name.img.zarr`; `name.zarr` is refused. A path that ends in `/`, or an existing directory, is a directory to write `<input stem>.img.zarr` into. |
 | `--overwrite` | Replace the output if it exists and is a Zarr store. Without it, an existing output is an error. |
 | `--chunks T,F,P,L,M` | Chunk lengths along time, frequency, polarization, l and m. 0 is the whole axis. Default `0,4,0,512,512`. |
-| `--shards T,F,P,L,M` | Shard lengths, each a whole number of chunks. Default: not sharded. |
+| `--shards T,F,P,L,M` | Shard lengths, each a whole number of chunks. 0 is the whole axis, rounded up to whole chunks. Default: not sharded. |
 | `--compressor NAME` | `blosc-zstd` (default, as XRADIO writes), `blosc-lz4`, `blosc-lz4hc`, `blosc-blosclz`, `blosc-zlib`, `zstd` or `none`. |
 | `--clevel N` | Compression level. 0–9 for blosc, 1–22 for zstd. Default 5. |
 | `--compute-mask` | Write a flag that is true where a pixel is NaN. |
@@ -64,8 +64,10 @@ with XRADIO and stops with XRADIO's message if XRADIO refuses it. XRADIO 1.3.0 r
 - spectral axes other than FREQ, VRAD, VOPT and FELO;
 - scaled pixels (BSCALE or BZERO set), including unsigned 16-bit images.
 
-fits2zarr also needs the image in the primary HDU, with RA as the first axis, because it reads whole
-rows of that axis.
+fits2zarr also needs RA as the first axis, because it reads whole rows of that axis.
+
+The pixels keep their FITS type: a 32-bit float image stays float32, a 64-bit one stays float64, and
+an unscaled 16-bit integer image stays int16.
 
 ### Sky coordinates
 

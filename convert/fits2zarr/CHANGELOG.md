@@ -34,12 +34,12 @@ these changes.
 
 ### Fixed
 * Bad option values are refused with a message: lengths that are not numbers or are negative,
-  `--workers` and `--read-block-mib` of 0 or less, shards that are not whole chunks once 0 is read as
-  the whole axis, and `--read-chunks` blocks that are not whole chunks.
+  `--workers` and `--read-block-mib` of 0 or less, shards that are not whole chunks, and
+  `--read-chunks` blocks that are not whole chunks. A shard of 0 is the whole axis, rounded up to
+  whole chunks.
 * `--read-chunks` lengths are capped at the length of their axis, so the printed block size is right.
 * A FITS file that XRADIO cannot convert is refused with XRADIO's message before any pixel is read,
-  instead of failing part-way. So is an image outside the primary HDU, or one whose first axis is
-  not RA.
+  instead of failing part-way. So is an image whose first axis is not RA.
 * The store is checked for schema 0.0.2 before it is renamed.
 
 [1.0.0]: https://github.com/CARTAvis/carta-tools/releases/tag/fits2zarr-v1.0.0
