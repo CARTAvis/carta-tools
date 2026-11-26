@@ -1,17 +1,22 @@
-**Description**
+## Summary
 
-* What is added, changed or fixed? Mention the linked issue(s), if any.
-* Which tool does it change? Give a brief summary of how.
-* Does another repository depend on this change (e.g. carta-zarr's test-set builder)?
-* Is there anything else that reviewers should know (e.g. how it was measured, or exactly how to reproduce the issue)?
+<!-- What this PR does and why, in one or two sentences. Link the issue, if any: "Closes #12". -->
 
-**Checklist**
+## Changes
 
-- [ ] the tool's `CHANGELOG.md` updated / no changelog update needed
-- [ ] the tool's `VERSION` raised for a release / no release
-- [ ] tests added or updated / no test change needed
-- [ ] the tool's README updated / no documentation change needed
-- [ ] the lockfile updated with `uv lock --script` / dependencies unchanged
-- [ ] `uvx ruff check .` and `uvx ruff format --check .` pass
-- [ ] no machine paths, host names or credentials in the scripts or docs
-- [ ] added reviewers and assignee
+<!-- Which tool changes, and how. One bullet for each change that a user would notice. -->
+
+-
+
+## Testing
+
+<!-- How you checked it: the tests you added or ran, or the files you converted by hand. -->
+
+## Checklist
+
+<!-- Remove the items that do not apply. -->
+
+- [ ] Tests cover the change
+- [ ] The tool's `CHANGELOG.md` and README are updated
+- [ ] The lockfile is updated with `uv lock --script`
+- [ ] No machine paths, host names or credentials are in scripts or docs
