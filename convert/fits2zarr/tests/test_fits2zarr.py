@@ -147,6 +147,7 @@ def test_converts_a_cube_with_the_chunks_asked_for(tmp_path):
     sky = node(store, "SKY")
     assert sky["shape"] == [1, 8, 1, 64, 48]
     assert not (store / "FLAG_SKY").exists()
+    assert not (store / "right_ascension").exists()
 
     from xradio.image import open_image
 
@@ -190,6 +191,14 @@ def test_converts_a_velocity_axis(tmp_path):
     write_fits(tmp_path / "vrad.fits", cube(3), spectral="VRAD")
     result = convert(str(tmp_path / "vrad.fits"), "--workers", "2")
     assert result.returncode == 0, result.stderr
+
+
+def test_writes_sky_coordinates_only_when_asked(tmp_path):
+    write_fits(tmp_path / "cube.fits", cube())
+    result = convert(str(tmp_path / "cube.fits"), "--sky_coords", "--workers", "2")
+    assert result.returncode == 0, result.stderr
+    assert node(tmp_path / "cube.zarr", "right_ascension")["shape"] == [64, 48]
+    assert node(tmp_path / "cube.zarr", "declination")["shape"] == [64, 48]
 
 
 def test_refuses_to_replace_an_output_without_overwrite(tmp_path):

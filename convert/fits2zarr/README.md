@@ -28,6 +28,7 @@ uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --com
 | `--compressor NAME` | `blosc-zstd` (default, as XRADIO writes), `blosc-lz4`, `blosc-lz4hc`, `blosc-blosclz`, `blosc-zlib`, `zstd` or `none`. |
 | `--clevel N` | Compression level. 0–9 for blosc, 1–22 for zstd. Default 5. |
 | `--compute_mask` | Write a flag that is true where a pixel is NaN. |
+| `--sky_coords` | Also write `right_ascension` and `declination` for every pixel. See below. |
 | `--read_chunks auto` or `T,F,P,M` | How the FITS file is read. See below. |
 | `--read_block_mib N` | With `--read_chunks auto`, the smallest read block. Default 16 MiB. |
 | `--workers N` | Dask workers. Default: every CPU the process may use. |
@@ -53,12 +54,15 @@ stops leaves the partial store, not a store under the final name.
 - Other axes: the latitude, one spectral axis (FREQ, VRAD, VOPT, WAVE, …) and STOKES.
 - Anything else is refused with a message, instead of being converted wrongly.
 
-### Size of the store
+### Sky coordinates
 
-XRADIO also writes `right_ascension` and `declination` for every pixel, as two float64 arrays the
-size of the image. They compress well on disk. Uncompressed, they are 16 bytes a pixel, against 4 for
-a float32 image. CARTA shows this uncompressed size, marked with `~`, when listing the store takes too
-long to measure.
+By default XRADIO writes `right_ascension` and `declination` for every pixel, as two float64 arrays
+the size of the image. fits2zarr does not write them unless `--sky_coords` is given, because CARTA
+does not read them: carta-zarr takes the sky coordinates from the image's coordinate system.
+
+Uncompressed, the two arrays are 16 bytes a pixel, against 4 for a float32 image. When listing a
+store takes too long to measure, CARTA shows its uncompressed size, marked with `~`, so a store with
+them looks five times larger than it is.
 
 ## How the FITS file is read
 
@@ -111,4 +115,5 @@ First release, from the converter used for the carta-zarr benchmarks. Changes fr
 - Unsupported FITS layouts are refused instead of converted wrongly.
 - The store is checked for schema 0.0.2.
 - The store records the fits2zarr and XRADIO versions in `converted_by`, and each run prints them.
+- `right_ascension` and `declination` are written only with `--sky_coords`.
 - `--workers` defaults to the CPUs the process may use, not every CPU of the machine.

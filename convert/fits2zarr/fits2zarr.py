@@ -202,6 +202,12 @@ def main() -> None:
     parser.add_argument("--clevel", type=int, default=5, help="Compression level (default: 5)")
     parser.add_argument("--compute_mask", action="store_true", help="Write a flag, true where a pixel is NaN")
     parser.add_argument(
+        "--sky_coords",
+        action="store_true",
+        help="Also write right_ascension and declination for every pixel, as XRADIO does by default. "
+        "CARTA does not read them.",
+    )
+    parser.add_argument(
         "--read_chunks",
         default="auto",
         help="The blocks the FITS file is read in: auto (default), or (time, frequency, polarization, m) "
@@ -272,7 +278,7 @@ def main() -> None:
     # leaves no store under the final name, and move it there when it is complete.
     partial = output.with_name(output.name + ".partial.img.zarr")
     shutil.rmtree(partial, ignore_errors=True)
-    xds = open_image(str(source), chunks=read, compute_mask=args.compute_mask)
+    xds = open_image(str(source), chunks=read, compute_mask=args.compute_mask, do_sky_coords=args.sky_coords)
     # Record what wrote the store, so that a store can be traced to the converter that made it.
     xds.attrs["converted_by"] = {"tool": "fits2zarr", "version": VERSION, "xradio": package_version("xradio")}
     with dask.config.set(num_workers=workers), ProgressBar() if args.progress else nullcontext():
