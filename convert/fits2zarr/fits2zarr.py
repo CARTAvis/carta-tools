@@ -351,11 +351,10 @@ def plan(args: argparse.Namespace) -> Plan:
         read = resolve(args.read_chunks, lengths)
         for dim in READ_DIMS:
             # A block that is not a whole number of chunks makes XRADIO rechunk, which is slow.
-            if read[dim] % min(written[dim], lengths[dim]) and read[dim] != lengths[dim]:
+            unit = min(written[dim], lengths[dim])
+            if read[dim] % unit and read[dim] != lengths[dim]:
                 kind = "shards" if shards else "chunks"
-                raise SystemExit(
-                    f"the read block along {dim} ({read[dim]}) is not a whole number of {kind} ({written[dim]})"
-                )
+                raise SystemExit(f"the read block along {dim} ({read[dim]}) is not a whole number of {kind} ({unit})")
     return Plan(source, output, lengths, itemsize, chunks, shards, read, workers, compressor)
 
 
