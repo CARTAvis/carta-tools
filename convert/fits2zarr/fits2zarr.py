@@ -147,22 +147,29 @@ def cpu_count() -> int:
 
 
 def output_path(source: Path, requested: str | None) -> Path:
-    """Returns the store to write. Unless a full name is given, it is <input stem>.img.zarr, as XRADIO
-    names an image store."""
-    name = f"{source.stem}.img.zarr"
+    """Returns the store to write. Its name always ends in .img.zarr, as XRADIO names an image store.
+
+    A path that ends in a slash, or an existing directory that is not a Zarr store, is a directory to
+    write <input stem>.img.zarr into. Any other path is the name of the store: name, name.zarr and
+    name.img.zarr all become name.img.zarr.
+    """
     if requested is None:
-        return source.with_name(name).absolute()
+        return source.with_name(f"{source.stem}.img.zarr").absolute()
     output = Path(requested)
-    if output.suffix.lower() != ".zarr":
-        output = output / name
-    return output.absolute()
+    is_store = (output / "zarr.json").exists() or output.name.lower().endswith(".zarr")
+    if requested.endswith(("/", os.sep)) or (output.is_dir() and not is_store):
+        return (output / f"{source.stem}.img.zarr").absolute()
+    stem = output.name
+    for suffix in (".img.zarr", ".zarr"):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    return output.with_name(f"{stem}.img.zarr").absolute()
 
 
 def partial_path(output: Path) -> Path:
-    """Returns where the store is written before it is renamed. write_image adds .img.zarr to a name
-    that does not end in it."""
-    stem = output.name.removesuffix(".img.zarr").removesuffix(".zarr")
-    return output.with_name(f"{stem}.partial.img.zarr")
+    """Returns where the store is written before it is renamed."""
+    return output.with_name(output.name.removesuffix(".img.zarr") + ".partial.img.zarr")
 
 
 def main() -> None:

@@ -18,8 +18,9 @@ these changes.
 * `--version` prints the versions of fits2zarr and XRADIO.
 
 ### Changed
-* The output is named `<input stem>.img.zarr` by default, as XRADIO names an image store, not
-  `<input stem>.zarr`.
+* The output's name always ends in `.img.zarr`, as XRADIO names an image store: `<input stem>.img.zarr`
+  by default, and `name.img.zarr` for `--output name` or `--output name.zarr`. `--output` names a
+  directory only when it ends in `/` or is an existing directory.
 * `right_ascension` and `declination` are left out by default. CARTA does not read them, and
   uncompressed they make a store look five times larger than it is.
 * `--compressor` takes `blosc-<name>`, `zstd` or `none`, as carta-zarr's test-set builder passes it.

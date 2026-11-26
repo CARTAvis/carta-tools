@@ -84,13 +84,22 @@ def test_check_header_refuses_what_the_read_blocks_cannot_handle():
         fits2zarr.check_header(header())
 
 
-def test_output_path_follows_xradio_names(tmp_path):
+def test_output_path_always_ends_in_img_zarr(tmp_path):
     source = tmp_path / "cube.fits"
-    assert fits2zarr.output_path(source, None) == tmp_path / "cube.img.zarr"
-    assert fits2zarr.output_path(source, str(tmp_path / "out")) == tmp_path / "out" / "cube.img.zarr"
-    assert fits2zarr.output_path(source, str(tmp_path / "name.zarr")) == tmp_path / "name.zarr"
+    (tmp_path / "existing").mkdir()
+    cases = {
+        None: tmp_path / "cube.img.zarr",
+        "my_zarr": tmp_path / "my_zarr.img.zarr",
+        "name.zarr": tmp_path / "name.img.zarr",
+        "name.IMG.ZARR": tmp_path / "name.img.zarr",
+        "name.img.zarr": tmp_path / "name.img.zarr",
+        "out/": tmp_path / "out" / "cube.img.zarr",
+        "existing": tmp_path / "existing" / "cube.img.zarr",
+    }
+    for requested, expected in cases.items():
+        argument = None if requested is None else str(tmp_path) + "/" + requested
+        assert fits2zarr.output_path(source, argument) == expected, requested
     assert fits2zarr.partial_path(tmp_path / "cube.img.zarr") == tmp_path / "cube.partial.img.zarr"
-    assert fits2zarr.partial_path(tmp_path / "name.zarr") == tmp_path / "name.partial.img.zarr"
 
 
 def test_read_chunks_grows_a_small_block_along_m_first():
@@ -152,7 +161,7 @@ def test_writes_a_flag_and_shards(tmp_path):
     result = convert(
         str(tmp_path / "cube.fits"),
         "--output",
-        str(tmp_path / "out.zarr"),
+        str(tmp_path / "out"),
         "--chunks",
         "0,1,0,16,16",
         "--shards",
@@ -162,7 +171,7 @@ def test_writes_a_flag_and_shards(tmp_path):
         "zstd",
     )
     assert result.returncode == 0, result.stderr
-    store = tmp_path / "out.zarr"
+    store = tmp_path / "out.img.zarr"
     assert (store / "FLAG_SKY").exists()
     codecs = node(store, "SKY")["codecs"]
     assert codecs[0]["name"] == "sharding_indexed"
