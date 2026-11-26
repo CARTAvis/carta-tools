@@ -1,0 +1,8 @@
+# Settings for the repository's checks. The tools are scripts, not a package.
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.pytest.ini_options]
+addopts = "-ra"

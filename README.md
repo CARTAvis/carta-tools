@@ -1,0 +1,54 @@
+# carta-tools
+
+Tools for CARTA developers and site operators that are not part of a CARTA release: converting images
+for CARTA, and measuring how CARTA performs.
+
+A tool belongs here when more than one person uses it and it does not belong to a single CARTA
+component. A tool lives in its own directory, with a README, its pinned dependencies and its tests.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| [convert/fits2zarr](convert/fits2zarr) | Converts a FITS image to an XRADIO image Zarr store |
+
+Each tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its pinned
+dependencies:
+
+```bash
+uv run convert/fits2zarr/fits2zarr.py cube.fits
+```
+
+Each tool has its own version and its own tags, such as `fits2zarr-v1.0.0`. Its README lists its
+changes.
+
+## CARTA repositories
+
+The [CARTAvis organisation page](https://github.com/CARTAvis) lists the CARTA components (frontend,
+backend, controller, protocol buffers, JSON schemas and the Python wrapper) and their documentation.
+These repositories are not listed there:
+
+**Releases and packaging**
+- [carta](https://github.com/CARTAvis/carta): release packages, and where users report bugs and request features
+- [carta-package](https://github.com/CARTAvis/carta-package): builds the release packages
+- [homebrew-tap](https://github.com/CARTAvis/homebrew-tap): the Homebrew formulae
+
+**Backend dependencies**
+- [carta-casacore](https://github.com/CARTAvis/carta-casacore): the casacore build that the backend uses, with CASA image analysis
+- [carta-zarr](https://github.com/CARTAvis/carta-zarr): the library that reads XRADIO image Zarr stores for the backend
+
+**Image conversion**
+- [fits2idia](https://github.com/CARTAvis/fits2idia): converts FITS to IDIA HDF5
+
+**Testing**
+- [ICD-RxJS](https://github.com/CARTAvis/ICD-RxJS): tests of the backend through the messages it exchanges with the frontend
+- [carta_robot_test](https://github.com/CARTAvis/carta_robot_test): end-to-end tests in a browser, with Robot Framework and Selenium
+- [carta-backend-test-data](https://github.com/CARTAvis/carta-backend-test-data): large test files for the backend tests, and the scripts that make them
+
+**Documentation**
+- [manual_source](https://github.com/CARTAvis/manual_source): the source of the user manual
+- [CARTAvis.github.io](https://github.com/CARTAvis/CARTAvis.github.io): the CARTA website
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

@@ -1,0 +1,84 @@
+# This file is part of the CARTA Image Viewer: https://github.com/CARTAvis/carta-tools
+# Copyright 2026- Academia Sinica Institute of Astronomy and Astrophysics (ASIAA),
+# Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Lints the scripts and tests each tool.
+#
+# fits2zarr's tests use the locked versions, and read the converted stores through a carta-zarr
+# release, as carta-backend does.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
+
+  fits2zarr:
+    name: fits2zarr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARTA_ZARR_REF: v0.4.0
+    steps:
+      - uses: actions/checkout@v4
+
+      # carta-zarr-bench reads a store as carta-backend does.
+      - uses: actions/checkout@v4
+        with:
+          repository: CARTAvis/carta-zarr
+          ref: ${{ env.CARTA_ZARR_REF }}
+          path: carta-zarr
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake python3 nasm patch ninja-build ccache
+
+      - name: Cache carta-zarr's downloaded archives
+        uses: actions/cache@v4
+        with:
+          path: carta-zarr/build/_deps/*-subbuild/*-populate-prefix/src/*.*
+          key: carta-zarr-deps-${{ hashFiles('carta-zarr/CMakeLists.txt') }}
+          restore-keys: carta-zarr-deps-
+
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ env.CARTA_ZARR_REF }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CARTA_ZARR_REF }}-
+
+      - name: Build carta-zarr-bench
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: |
+          cmake -S carta-zarr -B carta-zarr/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCARTA_ZARR_BUILD_BENCH=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build carta-zarr/build --target carta_zarr_bench
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Test
+        env:
+          CARTA_ZARR_BENCH: ${{ github.workspace }}/carta-zarr/build/bench/carta-zarr-bench
+        run: convert/fits2zarr/tests/run.sh -ra
