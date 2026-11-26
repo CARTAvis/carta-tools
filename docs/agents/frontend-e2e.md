@@ -10,6 +10,9 @@ widget's tests cover.
   `data-testid` attributes in carta-frontend `src/`.
 - The image snapshots were taken on macOS. On another system, a snapshot test fails, or has no
   snapshot to compare with, until someone records snapshots for that system.
+- Playwright retries a failed test. Turn retries off to check that a new test fails on the baseline
+  and passes twice in a row.
+- The runner uses a backend that already runs on its port, whatever `setting.env` names.
 
-Done: a test of a new feature fails on the baseline build (the commit the change branches from),
-passes on the change, and passes twice in a row. Its widget's file in `test-plans/` lists it.
+Done: the new test meets the test rule in the workspace's `AGENTS.md`, and its widget's file in
+`test-plans/` lists it.

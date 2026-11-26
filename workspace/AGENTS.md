@@ -9,8 +9,9 @@ Dockerfiles, CI workflows and scripts, and trust them over these docs.
 
 ## Repositories
 
-Clone a repository into this folder, under its GitHub name, when a task needs it. Clone from
-`https://github.com/CARTAvis/<name>.git`, and follow its README for submodules and branches.
+Clone a repository into this folder, under its GitHub name, when a task needs it. Clone it from the
+CARTAvis organisation on GitHub, the way carta-tools was cloned, and follow its README for
+submodules and branches.
 
 | Repository | What it is |
 |---|---|
@@ -31,19 +32,21 @@ Clone a repository into this folder, under its GitHub name, when a task needs it
 
 Paths are relative to this folder. Read the doc that matches the task before starting it:
 
-- `carta-tools/docs/agents/local-stack.md`: building a backend or a frontend, running unit tests, starting a backend for a test, and where test images come from.
-- `carta-tools/docs/agents/backend-icd-tests.md`: checking or pinning how the backend answers a message, or changing an ICD message.
-- `carta-tools/docs/agents/frontend-e2e.md`: writing or running a browser test of the frontend.
+- `carta-tools/docs/agents/local-stack.md`: setting up a new machine, building a backend or a frontend, running unit tests, starting a backend for ICD-RxJS, and where test images come from.
+- `carta-tools/docs/agents/backend-icd-tests.md`: writing or running an ICD-RxJS test, for a backend feature or bug fix, or changing an ICD message.
+- `carta-tools/docs/agents/frontend-e2e.md`: writing or running a carta_e2e_lite browser test, for a frontend feature or bug fix.
 - `carta-tools/docs/agents/regression-check.md`: showing that a change, such as a refactor, keeps the performance and the behaviour.
 
 ## Rules
 
-- Work on a branch in each repository.
+- Never commit to a repository's default branch. Work on a branch.
 - A new feature or a bug fix comes with tests that show it works: unit tests, an ICD-RxJS test
   when the backend answers a message differently, and a carta_e2e_lite test when a user can see it.
+- Each new test fails on the baseline build (the commit the change branches from), for the reason
+  that the change addresses. It passes on the change, twice in a row.
 - Ask the developer before downloading test images, before a run expected to take more than about
   an hour, and before dispatching a CI workflow.
-- Keep local edits to test configuration, such as ICD-RxJS `src/test/config.json` or
-  carta_e2e_lite `setting.env`, out of commits.
-- An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS. The last
-  three pin carta-protobuf as a submodule, and all three must point to the same commit.
+- Keep local edits to tracked test configuration, such as ICD-RxJS `src/test/config.json`, out of
+  commits.
+- An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS. See
+  `carta-tools/docs/agents/backend-icd-tests.md`.

@@ -8,10 +8,17 @@
 # AGENTS.md there links to workspace/AGENTS.md, so it stays current with git pull.
 # CLAUDE.md there imports AGENTS.md.
 set -euo pipefail
+unset CDPATH
 
-checkout=$(cd "$(dirname "$0")/.." && pwd)
+checkout=$(cd -- "$(dirname -- "$0")/.." && pwd)
 workspace=$(dirname "$checkout")
+target=carta-tools/workspace/AGENTS.md
 
+# The docs name their paths from the workspace, through the folder name carta-tools.
+if [ "$(basename "$checkout")" != carta-tools ]; then
+    echo "error: the checkout is $checkout. Its folder must be named carta-tools." >&2
+    exit 1
+fi
 if [ "$workspace" = "$HOME" ] || [ "$workspace" = / ]; then
     echo "error: $checkout is directly in $workspace." >&2
     echo "Clone carta-tools into a folder that holds only CARTA repositories, such as ~/carta." >&2
@@ -19,16 +26,18 @@ if [ "$workspace" = "$HOME" ] || [ "$workspace" = / ]; then
 fi
 echo "workspace: $workspace"
 
-if [ -e "$workspace/AGENTS.md" ] || [ -L "$workspace/AGENTS.md" ]; then
-    echo "$workspace/AGENTS.md exists. Leaving it as it is." >&2
+if [ "$(readlink "$workspace/AGENTS.md" 2>/dev/null)" = "$target" ]; then
+    echo "AGENTS.md is already linked"
+elif [ -e "$workspace/AGENTS.md" ] || [ -L "$workspace/AGENTS.md" ]; then
+    echo "$workspace/AGENTS.md exists and is not a link to $target. Leaving it as it is." >&2
 else
-    ln -s "$(basename "$checkout")/workspace/AGENTS.md" "$workspace/AGENTS.md"
+    ln -s "$target" "$workspace/AGENTS.md"
     echo "linked $workspace/AGENTS.md"
 fi
 
-if [ ! -e "$workspace/CLAUDE.md" ]; then
+if [ ! -e "$workspace/CLAUDE.md" ] && [ ! -L "$workspace/CLAUDE.md" ]; then
     printf '@AGENTS.md\n' > "$workspace/CLAUDE.md"
     echo "wrote $workspace/CLAUDE.md"
-elif ! grep -qx '@AGENTS.md' "$workspace/CLAUDE.md"; then
+elif ! grep -qx '@AGENTS.md' "$workspace/CLAUDE.md" 2>/dev/null; then
     echo "$workspace/CLAUDE.md exists. Add the line @AGENTS.md to it." >&2
 fi
