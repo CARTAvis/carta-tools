@@ -13,7 +13,7 @@ You need [uv](https://docs.astral.sh/uv/). It installs Python and the pinned pac
 uv run fits2zarr.py cube.fits
 ```
 
-This writes `cube.zarr` next to `cube.fits`, in chunks of 512 × 512 pixels and 4 channels.
+This writes `cube.img.zarr` next to `cube.fits`, in chunks of 512 × 512 pixels and 4 channels.
 
 ```bash
 uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --compute_mask
@@ -21,7 +21,7 @@ uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --com
 
 | Option | Meaning |
 |---|---|
-| `--output PATH` | The output store. A path that does not end in `.zarr` is a directory. |
+| `--output PATH` | The output store. A path that does not end in `.zarr` is a directory to write `<input stem>.img.zarr` into. |
 | `--overwrite` | Replace the output if it exists. Without it, an existing output is an error. |
 | `--chunks T,F,P,L,M` | Chunk lengths along time, frequency, polarization, l and m. 0 is the whole axis. Default `0,4,0,512,512`. |
 | `--shards T,F,P,L,M` | Shard lengths, each a whole number of chunks. Default: not sharded. |
@@ -45,7 +45,8 @@ The store records the converter that wrote it, in the `converted_by` attribute o
 
 XRADIO and carta-zarr ignore this attribute.
 
-The store is written as `<output>.partial.img.zarr` and renamed when it is complete. A run that
+The store is named `<input stem>.img.zarr`, as XRADIO names an image store, unless `--output` gives a
+full name. It is written as `<name>.partial.img.zarr` and renamed when it is complete. A run that
 stops leaves the partial store, not a store under the final name.
 
 ### What it converts

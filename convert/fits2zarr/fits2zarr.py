@@ -147,12 +147,22 @@ def cpu_count() -> int:
 
 
 def output_path(source: Path, requested: str | None) -> Path:
+    """Returns the store to write. Unless a full name is given, it is <input stem>.img.zarr, as XRADIO
+    names an image store."""
+    name = f"{source.stem}.img.zarr"
     if requested is None:
-        return source.with_name(source.stem + ".zarr").absolute()
+        return source.with_name(name).absolute()
     output = Path(requested)
-    if output.suffix != ".zarr":
-        output = output / f"{source.stem}.zarr"
+    if output.suffix.lower() != ".zarr":
+        output = output / name
     return output.absolute()
+
+
+def partial_path(output: Path) -> Path:
+    """Returns where the store is written before it is renamed. write_image adds .img.zarr to a name
+    that does not end in it."""
+    stem = output.name.removesuffix(".img.zarr").removesuffix(".zarr")
+    return output.with_name(f"{stem}.partial.img.zarr")
 
 
 def main() -> None:
@@ -259,7 +269,7 @@ def main() -> None:
 
     # write_image names a store *.img.zarr. Write it under a partial name, so that a run that stops
     # leaves no store under the final name, and move it there when it is complete.
-    partial = output.with_name(output.name + ".partial.img.zarr")
+    partial = partial_path(output)
     shutil.rmtree(partial, ignore_errors=True)
     xds = open_image(str(source), chunks=read, compute_mask=args.compute_mask, do_sky_coords=args.sky_coords)
     # Record what wrote the store, so that a store can be traced to the converter that made it.

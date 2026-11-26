@@ -84,6 +84,15 @@ def test_check_header_refuses_what_the_read_blocks_cannot_handle():
         fits2zarr.check_header(header())
 
 
+def test_output_path_follows_xradio_names(tmp_path):
+    source = tmp_path / "cube.fits"
+    assert fits2zarr.output_path(source, None) == tmp_path / "cube.img.zarr"
+    assert fits2zarr.output_path(source, str(tmp_path / "out")) == tmp_path / "out" / "cube.img.zarr"
+    assert fits2zarr.output_path(source, str(tmp_path / "name.zarr")) == tmp_path / "name.zarr"
+    assert fits2zarr.partial_path(tmp_path / "cube.img.zarr") == tmp_path / "cube.partial.img.zarr"
+    assert fits2zarr.partial_path(tmp_path / "name.zarr") == tmp_path / "name.partial.img.zarr"
+
+
 def test_read_chunks_grows_a_small_block_along_m_first():
     lengths = {"time": 1, "frequency": 256, "polarization": 1, "l": 1024, "m": 1024}
     chunks = fits2zarr.parse_lengths("0,4,0,256,256")
@@ -120,7 +129,7 @@ def test_converts_a_cube_with_the_chunks_asked_for(tmp_path):
     result = convert(str(tmp_path / "cube.fits"), "--chunks", "0,4,0,32,16", "--workers", "2")
     assert result.returncode == 0, result.stderr
 
-    store = tmp_path / "cube.zarr"
+    store = tmp_path / "cube.img.zarr"
     root = node(store, ".")
     assert root["attributes"]["schema_version"] == "0.0.2"
     assert root["attributes"]["converted_by"] == {"tool": "fits2zarr", "version": fits2zarr.VERSION, "xradio": "1.3.0"}
@@ -164,7 +173,7 @@ def test_converts_other_shapes(tmp_path, shape):
     write_fits(tmp_path / "image.fits", cube(2, shape))
     result = convert(str(tmp_path / "image.fits"), "--workers", "2")
     assert result.returncode == 0, result.stderr
-    assert node(tmp_path / "image.zarr", ".")["attributes"]["schema_version"] == "0.0.2"
+    assert node(tmp_path / "image.img.zarr", ".")["attributes"]["schema_version"] == "0.0.2"
 
 
 def test_converts_a_velocity_axis(tmp_path):
@@ -177,8 +186,8 @@ def test_writes_sky_coordinates_only_when_asked(tmp_path):
     write_fits(tmp_path / "cube.fits", cube())
     result = convert(str(tmp_path / "cube.fits"), "--sky_coords", "--workers", "2")
     assert result.returncode == 0, result.stderr
-    assert node(tmp_path / "cube.zarr", "right_ascension")["shape"] == [64, 48]
-    assert node(tmp_path / "cube.zarr", "declination")["shape"] == [64, 48]
+    assert node(tmp_path / "cube.img.zarr", "right_ascension")["shape"] == [64, 48]
+    assert node(tmp_path / "cube.img.zarr", "declination")["shape"] == [64, 48]
 
 
 def test_refuses_what_xradio_cannot_convert(tmp_path):
@@ -188,20 +197,20 @@ def test_refuses_what_xradio_cannot_convert(tmp_path):
     result = convert(str(tmp_path / "galactic.fits"))
     assert result.returncode != 0 and "XRADIO cannot convert" in result.stderr, result.stderr
     assert "Traceback" not in result.stderr
-    assert not list(tmp_path.glob("*.zarr"))
+    assert not list(tmp_path.glob("*zarr*"))
 
 
 def test_refuses_to_replace_an_output_without_overwrite(tmp_path):
     write_fits(tmp_path / "cube.fits", cube())
-    (tmp_path / "cube.zarr").mkdir()
-    (tmp_path / "cube.zarr" / "keep").write_text("")
+    (tmp_path / "cube.img.zarr").mkdir()
+    (tmp_path / "cube.img.zarr" / "keep").write_text("")
     result = convert(str(tmp_path / "cube.fits"))
     assert result.returncode != 0 and "--overwrite" in result.stderr
-    assert (tmp_path / "cube.zarr" / "keep").exists()
+    assert (tmp_path / "cube.img.zarr" / "keep").exists()
 
     result = convert(str(tmp_path / "cube.fits"), "--overwrite", "--workers", "2")
     assert result.returncode == 0, result.stderr
-    assert not (tmp_path / "cube.zarr" / "keep").exists()
+    assert not (tmp_path / "cube.img.zarr" / "keep").exists()
     assert not list(tmp_path.glob("*.partial*"))
 
 
@@ -217,7 +226,7 @@ def test_carta_zarr_reads_the_pixels(tmp_path, flag):
     arguments = [str(tmp_path / "cube.fits"), "--chunks", "0,2,0,32,16", "--workers", "2"]
     result = convert(*arguments, *(["--compute_mask"] if flag else []))
     assert result.returncode == 0, result.stderr
-    store = str(tmp_path / "cube.zarr")
+    store = str(tmp_path / "cube.img.zarr")
 
     probe = json.loads(subprocess.run([BENCH, "probe", store], capture_output=True, text=True, check=True).stdout)
     assert probe["ok"] and probe["schema"]["version"] == "0.0.2"
