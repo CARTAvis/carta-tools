@@ -3,56 +3,32 @@
 # Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Lints the scripts and tests each tool. A tag <tool>-v<version> must match the tool's VERSION.
-#
-# fits2zarr's tests use the locked versions, and read the converted stores through a carta-zarr
-# release, as carta-backend does.
-name: CI
+# Tests fits2zarr with its locked versions, and reads the converted stores through a carta-zarr
+# release, as carta-backend does. Runs only when fits2zarr or this workflow changes.
+name: fits2zarr
 
 on:
   push:
     branches: [main]
-    tags: ["*-v*"]
+    paths:
+      - convert/fits2zarr/**
+      - .github/workflows/fits2zarr.yml
   pull_request:
+    paths:
+      - convert/fits2zarr/**
+      - .github/workflows/fits2zarr.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: ruff
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uvx ruff check .
-      - run: uvx ruff format --check .
-
-  tag:
-    name: tag matches VERSION
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the tag
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          tool=${TAG%-v*}
-          version=${TAG##*-v}
-          script=$(find . -path "*/$tool/$tool.py" -not -path "./.git/*")
-          [ -n "$script" ] || { echo "no script for tool $tool" >&2; exit 1; }
-          found=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$script")
-          [ "$found" = "$version" ] || { echo "$TAG does not match VERSION $found in $script" >&2; exit 1; }
-          echo "$TAG matches $script"
-
   fits2zarr:
-    name: fits2zarr
+    name: test
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
