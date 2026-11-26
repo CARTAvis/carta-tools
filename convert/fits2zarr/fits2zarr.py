@@ -150,21 +150,23 @@ def output_path(source: Path, requested: str | None) -> Path:
     """Returns the store to write. Its name always ends in .img.zarr, as XRADIO names an image store.
 
     A path that ends in a slash, or an existing directory that is not a Zarr store, is a directory to
-    write <input stem>.img.zarr into. Any other path is the name of the store: name, name.zarr and
-    name.img.zarr all become name.img.zarr.
+    write <input stem>.img.zarr into. A name without .zarr gets .img.zarr added. A name that ends in
+    .zarr but not .img.zarr is refused.
     """
     if requested is None:
         return source.with_name(f"{source.stem}.img.zarr").absolute()
     output = Path(requested)
-    is_store = (output / "zarr.json").exists() or output.name.lower().endswith(".zarr")
-    if requested.endswith(("/", os.sep)) or (output.is_dir() and not is_store):
+    name = output.name.lower()
+    is_directory = requested.endswith(("/", os.sep)) or (output.is_dir() and not (output / "zarr.json").exists())
+    if is_directory and not name.endswith(".zarr"):
         return (output / f"{source.stem}.img.zarr").absolute()
-    stem = output.name
-    for suffix in (".img.zarr", ".zarr"):
-        if stem.lower().endswith(suffix):
-            stem = stem[: -len(suffix)]
-            break
-    return output.with_name(f"{stem}.img.zarr").absolute()
+    if name.endswith(".img.zarr"):
+        return output.absolute()
+    if name.endswith(".zarr"):
+        raise SystemExit(
+            f"--output must end in .img.zarr, as XRADIO names an image store: {output.name[: -len('.zarr')]}.img.zarr"
+        )
+    return output.with_name(f"{output.name}.img.zarr").absolute()
 
 
 def partial_path(output: Path) -> Path:

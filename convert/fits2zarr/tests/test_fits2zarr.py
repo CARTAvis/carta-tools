@@ -90,8 +90,7 @@ def test_output_path_always_ends_in_img_zarr(tmp_path):
     cases = {
         None: tmp_path / "cube.img.zarr",
         "my_zarr": tmp_path / "my_zarr.img.zarr",
-        "name.zarr": tmp_path / "name.img.zarr",
-        "name.IMG.ZARR": tmp_path / "name.img.zarr",
+        "name.IMG.ZARR": tmp_path / "name.IMG.ZARR",
         "name.img.zarr": tmp_path / "name.img.zarr",
         "out/": tmp_path / "out" / "cube.img.zarr",
         "existing": tmp_path / "existing" / "cube.img.zarr",
@@ -99,6 +98,8 @@ def test_output_path_always_ends_in_img_zarr(tmp_path):
     for requested, expected in cases.items():
         argument = None if requested is None else str(tmp_path) + "/" + requested
         assert fits2zarr.output_path(source, argument) == expected, requested
+    with pytest.raises(SystemExit, match="must end in .img.zarr.*name.img.zarr"):
+        fits2zarr.output_path(source, str(tmp_path / "name.zarr"))
     assert fits2zarr.partial_path(tmp_path / "cube.img.zarr") == tmp_path / "cube.partial.img.zarr"
 
 

@@ -21,7 +21,7 @@ uv run fits2zarr.py cube.fits --output /data/zarr/ --chunks 0,16,0,256,256 --com
 
 | Option | Meaning |
 |---|---|
-| `--output PATH` | The output store. Its name always ends in `.img.zarr`: `name`, `name.zarr` and `name.img.zarr` all give `name.img.zarr`. A path that ends in `/`, or an existing directory, is a directory to write `<input stem>.img.zarr` into. |
+| `--output PATH` | The output store, whose name must end in `.img.zarr`. `name` gives `name.img.zarr`; `name.zarr` is refused. A path that ends in `/`, or an existing directory, is a directory to write `<input stem>.img.zarr` into. |
 | `--overwrite` | Replace the output if it exists. Without it, an existing output is an error. |
 | `--chunks T,F,P,L,M` | Chunk lengths along time, frequency, polarization, l and m. 0 is the whole axis. Default `0,4,0,512,512`. |
 | `--shards T,F,P,L,M` | Shard lengths, each a whole number of chunks. Default: not sharded. |
