@@ -13,6 +13,10 @@ widget's tests cover.
 - Playwright retries a failed test. Turn retries off to check that a new test fails on the baseline
   and passes twice in a row.
 - The runner uses a backend that already runs on its port, whatever `setting.env` names.
+- Some tests change the `~/.carta/config` of the user who runs them, such as `preferences.json` and
+  `layouts/`. Back the folder up before a run, and put it back after.
+- `file:line` points at another test once the file changes above that line. After editing a spec,
+  run one test with `-g` and its title.
 
 Done: the new test meets the test rule in the workspace's `AGENTS.md`, and its widget's file in
 `test-plans/` lists it.

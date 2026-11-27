@@ -23,7 +23,10 @@
 - The WebAssembly libraries need a build only once, and again when they change. The dev server
   builds neither the WebAssembly nor the protobuf messages. Build the libraries, then run a full
   build, before the first start.
-- The unit tests are Jest tests: `npm test`.
+- `npm run build` also builds the WebAssembly wrappers and the protobuf messages, so it needs
+  Emscripten. After a change to TypeScript only, `npm run link-schemas` and `npm run build-ts` are
+  enough.
+- `npm test` runs the unit tests, with the runner that `package.json` names.
 - A task that only needs a frontend to look at the backend can use the production frontend from
   npm, when its ICD version equals the backend's.
 
