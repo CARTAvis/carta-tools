@@ -47,6 +47,12 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   worktree of the clone, in a folder of its own under `worktrees/<repository>/`.
 - A new worktree has no submodules, no installed packages, no build, and no settings files that git
   ignores, such as carta_e2e_lite `setting.env`. Set them up again there.
+- Install packages in each worktree, such as with `npm ci`. Do not link `node_modules` to another
+  checkout. carta-frontend links `node_modules/carta-schemas` to `../schemas`, so a shared
+  `node_modules` tests and builds with the schemas of the other checkout.
+- To save a slow build that rarely changes, such as the frontend's WebAssembly libraries in
+  `wasm_libs/built`, copy it from another worktree. Do not link it: a branch that changes it would
+  change the other worktree too.
 - A worktree separates files, not ports. Give each backend its own port, and check which build
   answers on a port before trusting a test result.
 - Never commit to a repository's default branch. Work on a branch.
