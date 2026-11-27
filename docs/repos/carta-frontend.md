@@ -1,8 +1,5 @@
 # carta-frontend
 
-This file is written as the repository's own `AGENTS.md`. It lives in carta-tools until the
-repository keeps one.
-
 ## Build
 
 - The WebAssembly libraries need Emscripten. Clone emsdk into the workspace, and install and
@@ -12,26 +9,30 @@ repository keeps one.
   builds neither the WebAssembly nor the protobuf messages. Build the libraries, then run a full
   build, before the first start.
 - `npm run build` also builds the WebAssembly wrappers and the protobuf messages, so it needs
-  Emscripten. After a change to TypeScript only, `npm run link-schemas` and `npm run build-ts` are
-  enough.
-- `npm run link-schemas` links `node_modules/carta-schemas` to `../schemas`. The unit tests and the
-  build read the schemas through this link, so check where it points before trusting a result
-  about a schema.
+  Emscripten. After a change to TypeScript only, `npm run build-ts` is enough.
+- `npm run link-schemas` links `node_modules/carta-schemas` to `../schemas`. Run it once after
+  `npm ci`. The build reads the schemas through this link, and the unit tests read `schemas/`
+  directly, so the two can disagree. Check where the link points before trusting a build.
+- `npm start` serves the frontend on port 3000. Choose the backend with
+  `?socketUrl=ws://localhost:<port>`.
 
 ## Test and lint
 
 - `npm test` runs the unit tests, with the runner that `package.json` names.
-- Lint with `npm run check-eslint` and `npm run checkformat`. There is no `npm run lint`. The
-  `.husky/pre-push` hook checks the formatting again before a push.
+- Lint with `npm run check-eslint` and `npm run checkformat`. There is no `npm run lint`.
+- The husky hooks need installed packages. `pre-commit` reformats the staged files. `pre-push` runs
+  ESLint, the format check and all unit tests, so a push takes a few minutes. A push of commits that
+  touch `docs_website/` also needs `npm --prefix docs_website install`. Do not skip the hooks with
+  `--no-verify`.
 - A change that a user can see also needs a carta_e2e_lite test. See
   `carta-tools/docs/agents/frontend-e2e.md`.
 
 ## What a change also touches
 
 - **Workspaces.** A workspace saves a session so that another user, on another machine, sees the
-  same thing and gets the same results from it. A change that adds state to a session, or a
-  preference that changes what the user makes next, decides how a workspace saves and restores it.
-  Declare the new fields in the workspace schema in `schemas/`, and test the save and the restore.
+  same thing and gets the same results from it. When a change adds session state, or a preference
+  that changes what the user makes next, decide how a workspace saves and restores it. Declare the
+  new fields in the workspace schema in `schemas/`, and test the save and the restore.
 - **Scripting.** carta-python drives the frontend through `AppStore` and its enums.
   `npm run check-python-api` and `npm run check-python-enum` check a carta-python manifest
   (`--manifest FILE`) against them. carta-python does not keep the manifest on its default branch

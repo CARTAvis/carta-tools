@@ -1,8 +1,5 @@
 # carta-python
 
-This file is written as the repository's own `AGENTS.md`. It lives in carta-tools until the
-repository keeps one.
-
 carta-python scripts a running CARTA session. It calls frontend actions through the backend's HTTP
 interface, so most of what it does is defined in carta-frontend.
 
@@ -20,3 +17,7 @@ interface, so most of what it does is defined in carta-frontend.
   carta-frontend at the commit that the change targets.
 - carta-frontend's `check-python-api` and `check-python-enum` check a carta-python manifest against
   the frontend. See `carta-tools/docs/repos/carta-frontend.md`.
+
+## Done
+
+`ruff check`, the unit tests and the Sphinx build pass.

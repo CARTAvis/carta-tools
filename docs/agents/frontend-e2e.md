@@ -12,11 +12,15 @@ widget's tests cover.
   snapshot to compare with, until someone records snapshots for that system.
 - Playwright retries a failed test. Turn retries off to check that a new test fails on the baseline
   and passes twice in a row.
-- The runner uses a backend that already runs on its port, whatever `setting.env` names.
+- The runner starts a backend on `CARTA_PORT` (3102 by default). If a backend already listens on
+  that port, the runner uses it and ignores the builds that `setting.env` names. Stop it before
+  testing a new build.
+- The backend's top-level folder is `CARTA_TOP_LEVEL_FOLDER`. Its default is two folders above the
+  carta_e2e_lite checkout, which is often the home folder. Set it to a folder of test images.
 - Some tests change the `~/.carta/config` of the user who runs them, such as `preferences.json` and
   `layouts/`. Back the folder up before a run, and put it back after.
-- `file:line` points at another test once the file changes above that line. After editing a spec,
-  run one test with `-g` and its title.
+- Do not select a test by `file:line` after editing a spec: the line may now belong to another test.
+  Select it with `-g` and its title.
 
 Done: the new test meets the test rule in the workspace's `AGENTS.md`, and its widget's file in
 `test-plans/` lists it.

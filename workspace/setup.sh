@@ -29,7 +29,9 @@ echo "workspace: $workspace"
 if [ "$(readlink "$workspace/AGENTS.md" 2>/dev/null)" = "$target" ]; then
     echo "AGENTS.md is already linked"
 elif [ -e "$workspace/AGENTS.md" ] || [ -L "$workspace/AGENTS.md" ]; then
-    echo "$workspace/AGENTS.md exists and is not a link to $target. Leaving it as it is." >&2
+    echo "error: $workspace/AGENTS.md exists and is not a link to $target." >&2
+    echo "Move it away, and run this script again." >&2
+    exit 1
 else
     ln -s "$target" "$workspace/AGENTS.md"
     echo "linked $workspace/AGENTS.md"

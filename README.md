@@ -36,7 +36,9 @@ git clone https://github.com/CARTAvis/carta-tools.git
 carta-tools/workspace/setup.sh
 ```
 
-Then start the agent in `~/carta`. It clones the other repositories when a task needs them.
+Then start the agent in `~/carta`, not inside a repository: some agents look for `AGENTS.md` only up
+to the root of the repository they start in. The agent clones the other repositories when a task
+needs them.
 
 ## CARTA repositories
 

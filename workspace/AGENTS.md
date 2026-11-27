@@ -16,7 +16,7 @@ submodules and branches.
 | Repository | What it is |
 |---|---|
 | carta-frontend | The web client |
-| carta-backend | The image server. Fetch its submodules with `git submodule update --init`, not `--recursive` |
+| carta-backend | The image server |
 | carta-protobuf | The ICD messages, a submodule of carta-frontend, carta-backend and ICD-RxJS |
 | schemas | The JSON schemas of workspaces, layouts and preferences, a submodule of carta-frontend and carta-backend. Both check a saved workspace against it |
 | ICD-RxJS | Behaviour and performance tests of the backend, through ICD messages |
@@ -46,29 +46,39 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   still hold.
 - Keep one clone of each repository in this folder, under its GitHub name. When the clone has
   uncommitted changes or is on another task's branch, or a task needs a second build, work in a git
-  worktree of the clone, in a folder of its own under `worktrees/<repository>/`.
+  worktree of the clone, in a folder of its own under `worktrees/<repository>/`, such as
+  `git -C carta-frontend worktree add ../worktrees/carta-frontend/<task> <branch>`.
 - A new worktree has no submodules, no installed packages, no build, and no settings files that git
   ignores, such as carta_e2e_lite `setting.env`. Set them up again there.
 - Install packages in each worktree, such as with `npm ci`. Do not link `node_modules` to another
   checkout. carta-frontend links `node_modules/carta-schemas` to `../schemas`, so a shared
-  `node_modules` tests and builds with the schemas of the other checkout.
-- To save a slow build that rarely changes, such as the frontend's WebAssembly libraries in
-  `wasm_libs/built`, copy it from another worktree. Do not link it: a branch that changes it would
-  change the other worktree too.
+  `node_modules` builds with the schemas of the other checkout.
+- To save a slow build that rarely changes, copy it from another worktree, such as the frontend's
+  WebAssembly libraries (`wasm_libs/built` and `wasm_libs/zstd/build/standalone_zstd.a`). Do not
+  link it: a branch that changes it would change the other worktree too.
 - A worktree separates files, not ports. Give each backend its own port, and check which build
   answers on a port before trusting a test result.
-- Never commit to a repository's default branch. Work on a branch. Write code, commits, issues and
-  pull requests in English.
+- Never commit to a repository's default branch. Work on a branch from it: `dev` in carta-frontend,
+  carta-backend, carta-python and ICD-RxJS.
+- Write code, commits, issues and pull requests in English.
 - A new feature or a bug fix comes with tests that show it works: unit tests, an ICD-RxJS test
   when the backend answers a message differently, and a carta_e2e_lite test when a user can see it.
 - Each new test fails on the baseline build (the commit the change branches from), for the reason
   that the change addresses. It passes on the change, twice in a row.
+- To check that a new test fails on the baseline, you can revert only the code change in the same
+  folder, keep the test, rebuild and run it, then restore the change. Build the baseline in its own
+  worktree instead when the branch holds other changes, or when the change touches submodules,
+  build settings or dependencies.
 - Ask the developer before downloading test images, before a run expected to take more than about
   an hour, and before dispatching a CI workflow.
-- Ask the developer before pushing a branch, before a force-push, and before opening or commenting
-  on an issue or a pull request. Open it in the repository that owns the code. For code in a
-  submodule, that is the submodule's repository. Never turn on auto-merge or add a pull request to a
-  merge queue unless the developer asks.
+- Ask the developer before installing system packages, before stopping a process that you did not
+  start, and before a run that changes files outside this folder, such as `~/.carta`.
+- Ask the developer before the first push of a branch and before every force-push. Also ask before
+  anything else that others see on GitHub: creating, editing, commenting on, closing or merging an
+  issue or a pull request, requesting reviewers, or deleting a remote branch.
+- Open an issue or a pull request in the repository that owns the code. For code in a submodule,
+  that is the submodule's repository. Never turn on auto-merge or add a pull request to a merge
+  queue unless the developer asks.
 - In a stack of pull requests, each branching from the one below, ask which branch a fix goes to.
   A change to a lower branch must also reach every branch above it.
 - Keep local edits that suit only this machine out of commits, such as ICD-RxJS
@@ -76,6 +86,6 @@ Paths are relative to this folder. Read the doc that matches the task before sta
 - An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS, with one
   pull request in each. Each pull request names the others. See
   `carta-tools/docs/agents/backend-icd-tests.md`.
-- A schema change spans schemas, carta-frontend and carta-backend. Push schemas first, then point
-  both submodules at that commit. A backend with older schemas can reject a workspace that has the
-  new fields.
+- A schema change spans schemas, carta-frontend and carta-backend. The schemas commit must be on
+  GitHub before the submodules of both point at it. A backend with older schemas can reject a
+  workspace that has the new fields.

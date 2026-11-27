@@ -1,9 +1,10 @@
-# Local stack: set-up, builds, unit tests, test images
+# Local stack: builds, a backend for ICD-RxJS, test images
 
 ## Builds
 
 Build the parts that the task needs. `carta-tools/docs/repos/carta-backend.md` and
-`carta-tools/docs/repos/carta-frontend.md` say how to build and test each one, and what to watch for.
+`carta-tools/docs/repos/carta-frontend.md` say how to build and test each one, and what to watch
+for.
 
 A task that only needs a frontend to look at the backend can use the production frontend from npm,
 when its ICD version equals the backend's.
@@ -11,8 +12,11 @@ when its ICD version equals the backend's.
 ## Start a backend for ICD-RxJS
 
 Run it without authentication and without a frontend, on its own port, with the test images as its
-starting and top-level folder. `carta_backend --help` lists the flags. carta_e2e_lite starts its own
-backend, from the backend and frontend builds that its set-up asks for.
+top-level folder, as ICD-RxJS CI does: `--debug_no_auth --no_frontend --port <port>
+--top_level_folder <images>`. `carta_backend --help` lists the other flags.
+
+carta_e2e_lite starts its own backend, from the backend and frontend builds that its set-up asks
+for.
 
 ## Test images
 
