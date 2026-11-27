@@ -4,7 +4,8 @@ A regression check compares a change with its baseline, the commit it branches f
 merge-base`). A result without the baseline beside it shows nothing.
 
 1. Build the baseline and the change in two git worktrees, each with its own submodules and build
-   folder, both in Release (see `local-stack.md`).
+   folder, both in Release (see `local-stack.md`). The workspace's `AGENTS.md` says where worktrees
+   go.
 2. Choose the tests from the code that the change touches. Find the ICD messages whose handling goes
    through that code, then the ICD-RxJS stages and the carta_e2e_lite groups that send them. Add
    the backend unit tests.

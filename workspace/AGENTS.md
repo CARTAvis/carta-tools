@@ -39,6 +39,16 @@ Paths are relative to this folder. Read the doc that matches the task before sta
 
 ## Rules
 
+- Before working in a repository, read its own `AGENTS.md` and `CLAUDE.md`, if it has them. They
+  win over these docs on how to build, test and write code in that repository. The rules below
+  still hold.
+- Keep one clone of each repository in this folder, under its GitHub name. When the clone has
+  uncommitted changes or is on another task's branch, or a task needs a second build, work in a git
+  worktree of the clone, in a folder of its own under `worktrees/<repository>/`.
+- A new worktree has no submodules, no installed packages, no build, and no settings files that git
+  ignores, such as carta_e2e_lite `setting.env`. Set them up again there.
+- A worktree separates files, not ports. Give each backend its own port, and check which build
+  answers on a port before trusting a test result.
 - Never commit to a repository's default branch. Work on a branch.
 - A new feature or a bug fix comes with tests that show it works: unit tests, an ICD-RxJS test
   when the backend answers a message differently, and a carta_e2e_lite test when a user can see it.
@@ -46,7 +56,11 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   that the change addresses. It passes on the change, twice in a row.
 - Ask the developer before downloading test images, before a run expected to take more than about
   an hour, and before dispatching a CI workflow.
+- Ask the developer before pushing a branch, and before opening or commenting on an issue or a
+  pull request. Open it in the repository that owns the code. For code in a submodule, that is the
+  submodule's repository.
 - Keep local edits to tracked test configuration, such as ICD-RxJS `src/test/config.json`, out of
   commits.
-- An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS. See
+- An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS, with one
+  pull request in each. Each pull request names the others. See
   `carta-tools/docs/agents/backend-icd-tests.md`.
