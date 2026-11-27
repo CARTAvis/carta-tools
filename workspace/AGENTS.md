@@ -26,6 +26,7 @@ submodules and branches.
 | carta-controller | The multi-user server that starts a backend for each user |
 | carta-casacore | The casacore build that the backend needs |
 | carta-zarr | The library that the backend reads Zarr images with |
+| fits2idia | Converts FITS to IDIA HDF5. Install a package of it, as its README says |
 | emsdk | The Emscripten SDK that builds the frontend's WebAssembly. From `emscripten-core/emsdk` |
 | carta-tools | These docs, and converters such as fits2zarr |
 
@@ -33,7 +34,7 @@ submodules and branches.
 
 Paths are relative to this folder. Read the doc that matches the task before starting it:
 
-- `carta-tools/docs/agents/local-stack.md`: which parts to build for a task, starting a backend for ICD-RxJS, and where test images come from.
+- `carta-tools/docs/agents/local-stack.md`: setting up a new machine in order, rebuilding after a system package changes, starting a backend for ICD-RxJS, and where test images come from.
 - `carta-tools/docs/agents/backend-icd-tests.md`: writing or running an ICD-RxJS test, for a backend feature or bug fix, or changing an ICD message.
 - `carta-tools/docs/agents/frontend-e2e.md`: writing or running a carta_e2e_lite browser test, for a frontend feature or bug fix.
 - `carta-tools/docs/agents/regression-check.md`: showing that a change, such as a refactor, keeps the performance and the behaviour.
@@ -72,7 +73,9 @@ Paths are relative to this folder. Read the doc that matches the task before sta
 - Ask the developer before downloading test images, before a run expected to take more than about
   an hour, and before dispatching a CI workflow.
 - Ask the developer before installing system packages, before stopping a process that you did not
-  start, and before a run that changes files outside this folder, such as `~/.carta`.
+  start, and before a run that changes files outside this folder, such as `~/.carta`. A package
+  install can upgrade a library that a build links to: rebuild it afterwards (see
+  `carta-tools/docs/agents/local-stack.md`).
 - Ask the developer before the first push of a branch and before every force-push. Also ask before
   anything else that others see on GitHub: creating, editing, commenting on, closing or merging an
   issue or a pull request, requesting reviewers, or deleting a remote branch.

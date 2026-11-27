@@ -10,14 +10,17 @@
 - Branches with Zarr support also need carta-zarr, which has no package yet. Build and install it,
   and pass its prefix to CMake. The branch's `CMakeLists.txt` names the version it needs.
 - Fetch the submodules with `git submodule update --init`, not `--recursive`.
+- On macOS, `brew install` of another tool, such as fits2idia, can upgrade a library that the
+  backend links to, such as HDF5. Rebuild the backend afterwards.
 - The default build type is RelWithDebInfo, and CI builds Debug. Measure performance on a Release
   build.
 
 ## Test
 
-- Unit tests need the CMake option `test`, GTest and the Git LFS files of the `test/data` submodule.
-  CMake copies `test/data` into the build folder when it configures. Run CMake again after the LFS
-  files arrive or change.
+- Unit tests need the CMake option `test`, GTest and the Git LFS files of the `test/data` submodule,
+  carta-backend-test-data. If git-lfs was set up after the submodule was fetched, run
+  `git lfs pull` in `test/data`. CMake copies `test/data` into the build folder when it configures.
+  Run CMake again after the LFS files arrive or change.
 - Run the unit tests with `./carta_backend_tests` in `build/test`, as CI does.
 - A change in how the backend answers an ICD message also needs an ICD-RxJS test. See
   `carta-tools/docs/agents/backend-icd-tests.md`.
