@@ -26,7 +26,8 @@ not match the script's `VERSION`.
 
 ## A workspace for coding agents
 
-`workspace/AGENTS.md` and `docs/agents/` introduce CARTA to a coding agent. To use them, make a
+`workspace/AGENTS.md` and `docs/agents/` introduce CARTA to a coding agent. `docs/repos/` holds the
+`AGENTS.md` of each CARTA repository that does not keep one yet. To use them, make a
 folder for CARTA, clone carta-tools into it and run the setup script:
 
 ```bash

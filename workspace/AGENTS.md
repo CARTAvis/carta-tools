@@ -33,16 +33,16 @@ submodules and branches.
 
 Paths are relative to this folder. Read the doc that matches the task before starting it:
 
-- `carta-tools/docs/agents/local-stack.md`: setting up a new machine, building a backend or a frontend, running unit tests, starting a backend for ICD-RxJS, and where test images come from.
+- `carta-tools/docs/agents/local-stack.md`: which parts to build for a task, starting a backend for ICD-RxJS, and where test images come from.
 - `carta-tools/docs/agents/backend-icd-tests.md`: writing or running an ICD-RxJS test, for a backend feature or bug fix, or changing an ICD message.
-- `carta-tools/docs/agents/frontend-changes.md`: changing the frontend, and what else such a change touches.
 - `carta-tools/docs/agents/frontend-e2e.md`: writing or running a carta_e2e_lite browser test, for a frontend feature or bug fix.
 - `carta-tools/docs/agents/regression-check.md`: showing that a change, such as a refactor, keeps the performance and the behaviour.
 
 ## Rules
 
-- Before working in a repository, read its own `AGENTS.md` and `CLAUDE.md`, if it has them. They
-  win over these docs on how to build, test and write code in that repository. The rules below
+- Before working in a repository, read `carta-tools/docs/repos/<repository>.md`, if there is one,
+  and the repository's own `AGENTS.md` and `CLAUDE.md`, if it has them. The repository's own files
+  win over carta-tools on how to build, test and write code in that repository. The rules below
   still hold.
 - Keep one clone of each repository in this folder, under its GitHub name. When the clone has
   uncommitted changes or is on another task's branch, or a task needs a second build, work in a git
