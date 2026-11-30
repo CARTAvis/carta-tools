@@ -1,4 +1,10 @@
 <!DOCTYPE html>
+<!--
+This file is part of the CARTA Image Viewer: https://github.com/CARTAvis/carta-tools
+Copyright 2026- Academia Sinica Institute of Astronomy and Astrophysics (ASIAA),
+Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -7,16 +13,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-/* VOICE: instrument panel — terse, numeric, calm.
-   IDEA: a control-room readout for one storage decision; inputs are knobs, result is the dial.
-   PICTURE: the recommended chunk shape set huge, beside a live log-log trade-off plot of every candidate.
-   COLOUR and TYPE: steel panel, black ink, white cards, alarm red for the chosen point; Inter Tight + Inter.
-   LAYOUT: controls column left, dominant readout + chart right; candidates table and config code below. */
 :root{color-scheme:light dark;
 --bg:light-dark(#d5dbe0,#16191c);--card:light-dark(#fff,#1f2327);--ink:light-dark(#0b0c0d,#f2f4f5);
 --mute:light-dark(#56606a,#9aa4ad);--line:light-dark(#c3cbd2,#30363c);--red:#e8251a;--grid:light-dark(#e6eaee,#2a2f34);
 --pt:light-dark(#8a96a1,#5d6872)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 .band{padding:clamp(20px,3.5vw,48px) max(4vw,16px);max-width:1840px;margin:0 auto}
@@ -76,7 +76,7 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 <body>
 <div class="band">
   <h1>Zarr v3 chunk &amp; shard advisor</h1>
-  <p class="sub">One copy of a 3D cube, two reads: full xy planes and z-profiles of small xy regions. Every power-of-two chunk shape is scored with a latency + bandwidth cost model; click any candidate to inspect it.</p>
+  <p class="sub">One copy of a 3D cube, two reads: full xy planes and z-profiles of small xy regions. Chunk shapes in the size window, with power-of-two or whole-axis lengths, are scored with a latency + bandwidth cost model; click any candidate to inspect it.</p>
 
   <div class="main">
     <form class="card ctl" id="f" autocomplete="off">
@@ -188,6 +188,8 @@ function pow2(n){const o=[];for(let c=1;c<n;c*=2)o.push(c);o.push(n);return [...
 function exp1d(w,c,n){return w>=n?Math.ceil(n/c):Math.min((w+c-1)/c,Math.ceil(n/c))}
 // fewest / most chunk columns a w-wide window can touch along one axis
 function range1d(w,c,n){const nc=Math.ceil(n/c);if(w>=n)return [nc,nc];return [Math.min(Math.ceil(w/c),nc),Math.min(Math.ceil((w-1)/c)+1,nc)]}
+// share of start offsets at which a w-wide window touches the fewest chunk columns
+function hitMin1d(w,c,r){if(r[0]===r[1])return 1;return (Math.ceil(w/c)*c-w+1)/c}
 function cost(n,cb){return Math.ceil(n/S.threads)*S.lat/1e3+n*cb/(S.bw*MiB)}
 
 function evaluate(cx,cy,cz){
@@ -198,7 +200,7 @@ function evaluate(cx,cy,cz){
   const nsMin=rx[0]*ry[0]*zc,nsMax=rx[1]*ry[1]*zc;
   const tp=cost(np,cb),ts=cost(ns,cb);
   return {c:[cx,cy,cz],cb,np,ns,tp,ts,bp:np*cb,bs:ns*cb,nsMin,nsMax,tsMin:cost(nsMin,cb),tsMax:cost(nsMax,cb),
-    pIn:rx[0]===rx[1]&&ry[0]===ry[1]?1:Math.max(0,1-(S.region-1)/cx)*Math.max(0,1-(S.region-1)/cy),
+    pIn:hitMin1d(S.region,cx,rx)*hitMin1d(S.region,cy,ry),
     score:S.minimax?Math.max(tp,ts):S.wxy*tp+S.wz*ts};
 }
 function fitsModel(){
@@ -207,7 +209,13 @@ function fitsModel(){
   const io=(n,each)=>Math.ceil(n/S.threads)*S.fseek/1e3+n*each/(S.bw*MiB);
   const pb=S.nx*S.ny*fi, tp=S.fseek/1e3+pb/(S.bw*MiB);
   const w=Math.min(S.region,S.nx),h=Math.min(S.region,S.ny),row=w*fi,span=(h-1)*S.nx*fi+row;
-  const merged=span<=S.fblock, per=merged?1:h, each=Math.ceil((merged?span:row)/S.fblock)*S.fblock;
+  // Rows of the region are contiguous when the region spans the whole row.
+  const merged=span<=S.fblock||w===S.nx, per=merged?1:h, each=Math.ceil((merged?span:row)/S.fblock)*S.fblock;
+  if(merged&&each>=pb){
+    // Each read reaches the next plane, so the z-profile reads the cube in order.
+    const bs=S.nz*pb;
+    return {fi,bitpix,size,pb,tp,n:1,per:1,each:bs,bs,ts:S.fseek/1e3+bs/(S.bw*MiB),seq:true};
+  }
   const n=S.nz*per;
   return {fi,bitpix,size,pb,tp,n,per,each,bs:n*each,ts:io(n,each)};
 }
@@ -252,6 +260,7 @@ function compute(){
     const r=(cx/cy)/ar; if(!S.square&&(r<0.25||r>4))continue;
     for(const cz of pow2(S.nz)){const cb=cx*cy*cz*S.item;if(cb>=S.cmin&&cb<=S.cmax)results.push(evaluate(cx,cy,cz))}
   }
+  if(!results.length&&S.nx*S.ny*S.nz*S.item<S.cmin)results.push(evaluate(S.nx,S.ny,S.nz));
   results.sort((a,b)=>a.score-b.score);
   selIdx=0;render();save();
 }
@@ -259,7 +268,8 @@ function render(){
   const tb=$('tb');
   if(!results.length){
     $('chunk').textContent='No fit';$('shard').textContent='–';
-    ['shardInfo','tp','ts','dp','ds','rs','totals','zc','tc'].forEach(i=>$(i).textContent='');
+    ['shardInfo','tp','ts','dp','ds','rs','totals','zc','tc','fl','fld','ftp','fdp','fts','fds','fvs','fvsd'].forEach(i=>$(i).textContent='');
+    $('pickLabel').textContent='Recommended inner chunk (x × y × z)';['mp','ms','msr'].forEach(i=>$(i).style.width='0');
     $('analytic').textContent='No candidate falls inside the chunk-size window — widen min/max.';
     tb.innerHTML='';$('notes').innerHTML='';drawPlot();return;
   }
@@ -269,10 +279,10 @@ function render(){
   $('shard').textContent=`${sx}×${sy}×${sz}`;
   const perShard=(sx/cx)*(sy/cy)*(sz/cz);
   $('shardInfo').textContent=`${fmtB(sx*sy*sz*S.item)} · ${perShard.toLocaleString()} chunks per shard`;
-  const useful=S.region*S.region*S.nz*S.item, plane=S.nx*S.ny*S.item;
+  const useful=Math.min(S.region,S.nx)*Math.min(S.region,S.ny)*S.nz*S.item, plane=S.nx*S.ny*S.item;
   $('tp').textContent=fmtT(r.tp);$('ts').textContent=fmtT(r.ts);
   $('dp').textContent=`${r.np.toLocaleString()} chunks · ${fmtB(r.bp)} · ${(r.bp/plane).toFixed(0)}× amplification`;
-  $('ds').textContent=`avg ${(+r.ns.toFixed(1)).toLocaleString()} chunks · ${fmtB(r.bs)} · ${(r.bs/useful).toFixed(0)}× for ${S.region}×${S.region} px`;
+  $('ds').textContent=`avg ${(+r.ns.toFixed(1)).toLocaleString()} chunks · ${fmtB(r.bs)} · ${(r.bs/useful).toFixed(0)}× for ${Math.min(S.region,S.nx)}×${Math.min(S.region,S.ny)} px`;
   $('rs').textContent=r.nsMin===r.nsMax
     ?`Every placement: ${r.nsMin.toLocaleString()} chunks`
     :`Placement range: ${r.nsMin.toLocaleString()}–${r.nsMax.toLocaleString()} chunks · ${fmtT(r.tsMin)}–${fmtT(r.tsMax)} · ${(r.pIn*100).toFixed(0)}% of placements hit the minimum`;
@@ -322,7 +332,7 @@ arr = zarr.create_array(
   $('ftp').textContent=fmtT(F.tp);
   $('fdp').textContent=`1 contiguous read · ${fmtB(F.pb)} · 1× amplification`;
   $('fts').textContent=fmtT(F.ts);
-  $('fds').textContent=`${F.n.toLocaleString()} reads (${F.per} per plane) of ${fmtB(F.each)} · ${fmtB(F.bs)} total`;
+  $('fds').textContent=F.seq?`1 sequential read of the whole cube · ${fmtB(F.bs)}`:`${F.n.toLocaleString()} reads (${F.per} per plane) of ${fmtB(F.each)} · ${fmtB(F.bs)} total`;
   const x=(a,b)=>a>b?`${(a/b).toFixed(a/b<10?1:0)}× slower`:`${(b/a).toFixed(b/a<10?1:0)}× faster`;
   $('fvs').textContent=`plane ${x(r.tp,F.tp)}`;
   $('fvsd').textContent=`spectrum ${x(r.ts,F.ts)} (average placement); Zarr may also be smaller on disk once compressed`;
