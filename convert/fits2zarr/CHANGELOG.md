@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and fits2zarr adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Its releases are
 tagged `fits2zarr-v<version>`.
 
-## [1.0.0]
+## [1.0.0] - 2026-11-30
 
 First release. fits2zarr comes from the converter used for the carta-zarr benchmarks (v5), with
 these changes.
