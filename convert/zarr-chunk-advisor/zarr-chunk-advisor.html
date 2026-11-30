@@ -124,13 +124,16 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
         <button type="button" data-p="m_nvme" title="Intel i7-14700F, local NVMe, 4 I/O threads, 28 decode threads">NVMe workstation</button>
         <button type="button" data-p="m_lustre" title="Lustre 2.15, 8 stripes of 4 MiB, 2 × Xeon Gold 6134, 8 I/O threads, 16 decode threads">Lustre</button>
       </div>
-      <p class="hint">A preset sets the latency, the decode rate, the I/O threads and the two FITS fields.</p>
+      <p class="hint">A preset sets the latency, the decode rate, the I/O threads, the spectrum factor and the two FITS fields.</p>
       <div class="row">
         <div><label for="lat">Latency per chunk (ms)</label><input id="lat" type="number" min="0" step="0.1" value="1"></div>
         <div><label for="bw" title="Uncompressed MiB a second that reading and decompressing yield, across all decode threads; usually set by the CPU, not the disk. Measure it again after changing the number of decode threads.">Decode MiB/s</label><input id="bw" type="number" min="1" value="1000"></div>
         <div><label for="threads">I/O threads</label><input id="threads" type="number" min="1" value="8"></div>
       </div>
-      <p class="hint">The latency and the decode rate decide the answer. Measure them on your storage, or pick the closest measured preset.</p>
+      <div class="row2">
+        <div><label for="sf" title="How many times slower a spectrum decodes than the model's decode rate says. Fitted to carta-zarr's chunk-size measurements: 1.2 to 2 on the measured machines.">Spectrum factor</label><input id="sf" type="number" min="0" step="0.05" value="1.5"></div>
+      </div>
+      <p class="hint">The latency and the decode rate decide the answer. Measure them on your storage, or pick the closest measured preset. The spectrum factor corrects spectrum reads, which run slower than planes for the same bytes.</p>
       <div class="row">
         <div><label for="cmin">Chunk min MiB</label><input id="cmin" type="number" min="0" step="0.25" value="1"></div>
         <div><label for="cmax">Chunk max MiB</label><input id="cmax" type="number" min="0" step="1" value="8"></div>
@@ -224,6 +227,9 @@ function range1d(w,c,n){const nc=Math.ceil(n/c);if(w>=n)return [nc,nc];return [M
 // share of start offsets at which a w-wide window touches the fewest chunk columns
 function hitMin1d(w,c,r){if(r[0]===r[1])return 1;return (Math.ceil(w/c)*c-w+1)/c}
 function cost(n,cb){return Math.ceil(n/S.threads)*S.lat/1e3+n*cb/(S.bw*MiB)}
+// A spectrum decodes slower than a plane for the same bytes: measured 1.2 to 2 times, more for larger
+// chunks. The cause is not known, so the factor is fitted, not derived.
+function costSpec(n,cb){return Math.ceil(n/S.threads)*S.lat/1e3+S.sf*n*cb/(S.bw*MiB)}
 
 function evaluate(cx,cy,cz){
   const cb=cx*cy*cz*S.item,zc=Math.ceil(S.nz/cz);
@@ -231,8 +237,8 @@ function evaluate(cx,cy,cz){
   const ns=exp1d(S.region,cx,S.nx)*exp1d(S.region,cy,S.ny)*zc;
   const rx=range1d(S.region,cx,S.nx),ry=range1d(S.region,cy,S.ny);
   const nsMin=rx[0]*ry[0]*zc,nsMax=rx[1]*ry[1]*zc;
-  const tp=cost(np,cb),ts=cost(ns,cb);
-  return {c:[cx,cy,cz],cb,np,ns,tp,ts,bp:np*cb,bs:ns*cb,nsMin,nsMax,tsMin:cost(nsMin,cb),tsMax:cost(nsMax,cb),
+  const tp=cost(np,cb),ts=costSpec(ns,cb);
+  return {c:[cx,cy,cz],cb,np,ns,tp,ts,bp:np*cb,bs:ns*cb,nsMin,nsMax,tsMin:costSpec(nsMin,cb),tsMax:costSpec(nsMax,cb),
     pIn:hitMin1d(S.region,cx,rx)*hitMin1d(S.region,cy,ry),
     score:S.minimax?Math.max(tp,ts):S.wxy*tp+S.wz*ts};
 }
@@ -278,7 +284,7 @@ function parseInputs(raw){
   const dt=Object.hasOwn(dtypes,raw.dtype)?raw.dtype:'4';
   const S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
      region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:!!raw.minimax,square:!!raw.square,
-     lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),
+     lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),sf:v('sf')>0?v('sf'):1.5,
      cmin:size('cmin',1,true),cmax:size('cmax',8,false),starget:size('starget',1024,false),
      fseek:Math.max(0,v('fseek')||0),fblock:Math.max(512,(v('fblock')||4)*KiB)};
   if(S.wxy+S.wz===0)S.wxy=S.wz=1;
@@ -301,7 +307,7 @@ function candidates(){
   return out.sort((a,b)=>a.score-b.score||skew(a)-skew(b)||b.c[0]-a.c[0]);
 }
 // The form fields, in the order a link lists them.
-const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','cmin','cmax','starget','fseek','fblock'];
+const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','sf','cmin','cmax','starget','fseek','fblock'];
 const flags=['minimax','square'];
 // Reads form values from a query string such as "?lat=0.63&bw=2300&threads=4". It ignores names it
 // does not know. A data type may be given by name ("float64") or by its form value ("8").
@@ -328,8 +334,8 @@ function toQuery(raw){
 const $=id=>document.getElementById(id);
 // The measured presets are fitted to cold plane reads of Blosc zstd 5 float32 cubes in
 // carta-zarr's docs/measurements/chunk-size.md. They fit planes to within 4 to 8%.
-const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,fseek:20,fblock:64},
-  m_ssd:{lat:0.03,bw:9100,threads:4,fseek:0.1,fblock:4},m_nvme:{lat:0.63,bw:2300,threads:4,fseek:0.1,fblock:4},m_lustre:{lat:3.2,bw:3500,threads:8,fseek:2,fblock:64}};
+const presets={nvme:{lat:1,bw:1000,threads:8,sf:1.5,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,sf:1.5,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,sf:1.5,fseek:20,fblock:64},
+  m_ssd:{lat:0.03,bw:9100,threads:4,sf:1.37,fseek:0.1,fblock:4},m_nvme:{lat:0.63,bw:2300,threads:4,sf:1.22,fseek:0.1,fblock:4},m_lustre:{lat:3.2,bw:3500,threads:8,sf:1.95,fseek:2,fblock:64}};
 let S={},results=[],selIdx=0,badInputs=0;
 const isChk=i=>$(i).type==='checkbox';
 function read(){S=parseInputs(formValues())}
@@ -344,7 +350,7 @@ const formValues=()=>Object.fromEntries(ids.map(i=>[i,isChk(i)?$(i).checked:$(i)
 
 // Each field's rule. parseInputs() uses a fallback value for a value that breaks it, and the form marks the field.
 const rules={nx:['int',1],ny:['int',1],nz:['int',1],region:['int',1],threads:['int',1],wxy:['num',0],wz:['num',0],
-  lat:['num',0],bw:['pos'],cmin:['num',0],cmax:['pos'],starget:['pos'],fseek:['num',0],fblock:['num',0.5]};
+  lat:['num',0],bw:['pos'],sf:['pos'],cmin:['num',0],cmax:['pos'],starget:['pos'],fseek:['num',0],fblock:['num',0.5]};
 const ruleText={int:m=>`a whole number of at least ${m}`,num:m=>`a number of at least ${m}`,pos:()=>'a number above 0'};
 // The value the model uses for a field, in the field's own unit.
 const inUse=id=>id==='cmin'||id==='cmax'||id==='starget'?S[id]/MiB:id==='fblock'?S[id]/KiB:S[id];

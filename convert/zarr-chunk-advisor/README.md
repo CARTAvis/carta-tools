@@ -17,9 +17,18 @@ Three presets are measured: a Mac mini's SSD, a workstation's NVMe and Lustre. T
 the cold plane reads in carta-zarr's
 [chunk-size report](https://github.com/CARTAvis/carta-zarr/blob/dev/docs/measurements/chunk-size.md).
 On those machines the decode bandwidth, the uncompressed MiB a second that reading and decompressing
-yield, is set by the CPU, not by the disk. The model fits their planes to within 4 to 8%, but
-predicts their spectra 1.2 to 3 times too fast. The default chunk minimum of 1 MiB is the smallest
-size measured there.
+yield, is set by the CPU, not by the disk. The model fits their planes to within 4 to 8%. The default
+chunk minimum of 1 MiB is the smallest size measured there.
+
+A spectrum decodes slower than a plane for the same bytes, and more so in larger chunks; the cause is
+not known. Without a correction the model predicts spectra 1.5 times too fast at the median, and 1
+to 2.3 times for most layouts. That made it pick a layout up to 21% slower than the best when the
+spectrum weighs twice the plane. The spectrum factor multiplies the bytes of a spectrum to correct
+this. Fitted to the same report it is 1.37 on the Mac, 1.22 on the NVMe workstation and 1.95 on
+Lustre, and 1.5 elsewhere. With it the model's spectrum error falls from 46% to 19% at the median,
+and its pick is the measured best, or within 0.3% of it, for every cube with the spectrum weighing
+half, as much as, or twice the plane. Short spectra, such as 32 channels, still read up to 5 times
+slower than predicted.
 
 A link can fill the form: any field named in the query string takes that value, and the others keep
 the last visit's or the default. For example, `zarr-chunk-advisor.html?lat=0.63&bw=2300&threads=4`
