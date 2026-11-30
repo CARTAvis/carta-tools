@@ -31,9 +31,10 @@ h2{font:600 22px/1.2 "Inter Tight",sans-serif;margin:0 0 12px}
 .ctl .row>div,.ctl .row2>div{display:flex;flex-direction:column;justify-content:flex-end}
 input,select{width:100%;font:16px Inter,sans-serif;padding:9px 10px;min-height:44px;border:1px solid var(--ctl);border-radius:7px;background:var(--bg);color:var(--ink)}
 input[aria-invalid=true]{border:2px solid var(--red)}
-input:disabled{opacity:.45}
+input:disabled,.ctl div:has(>input:disabled)>label{opacity:.45}
+.big.dim,.mid.dim{opacity:.45}
 .err{font-size:13px;color:var(--ink);margin:8px 0 0;border-left:3px solid var(--red);padding-left:8px}.err:empty{display:none}
-input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .ctl .chk{display:flex;align-items:center;gap:10px;margin:14px 0 0;font-size:15px;color:var(--ink)}
 .chk input{flex:none;width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--red)}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
@@ -66,7 +67,7 @@ hr{border:0;border-top:1px solid var(--line);margin:16px 0 4px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 0;padding:0;list-style:none;font-size:13px;color:var(--mute)}
 .legend li{display:flex;align-items:center;gap:6px}.legend svg{width:22px;height:14px;flex:none}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{font-weight:500;color:var(--mute);text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:500;color:var(--mute);text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:bottom}
 td{padding:8px 10px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 th:first-child,td:first-child{text-align:left}
 tbody tr{cursor:pointer}tbody tr:hover{background:var(--grid)}
@@ -130,8 +131,8 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
       </div>
       <p class="hint">The latency and the decode rate decide the answer. Measure them on your storage, or pick the closest measured preset.</p>
       <div class="row">
-        <div><label for="cmin">Chunk min MiB</label><input id="cmin" type="number" min="0.01" step="0.25" value="1"></div>
-        <div><label for="cmax">Chunk max MiB</label><input id="cmax" type="number" min="0.01" step="1" value="8"></div>
+        <div><label for="cmin">Chunk min MiB</label><input id="cmin" type="number" min="0" step="0.25" value="1"></div>
+        <div><label for="cmax">Chunk max MiB</label><input id="cmax" type="number" min="0" step="1" value="8"></div>
         <div><label for="starget">Shard max MiB</label><input id="starget" type="number" min="1" value="1024"></div>
       </div>
       <div class="row2">
@@ -315,16 +316,26 @@ function load(){try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o
 const rules={nx:['int',1],ny:['int',1],nz:['int',1],region:['int',1],threads:['int',1],wxy:['num',0],wz:['num',0],
   lat:['num',0],bw:['pos'],cmin:['num',0],cmax:['pos'],starget:['pos'],fseek:['num',0],fblock:['num',0.5]};
 const ruleText={int:m=>`a whole number of at least ${m}`,num:m=>`a number of at least ${m}`,pos:()=>'a number above 0'};
+// The value the model uses for a field, in the field's own unit.
+const inUse=id=>id==='cmin'||id==='cmax'||id==='starget'?S[id]/MiB:id==='fblock'?S[id]/KiB:S[id];
+// Marks each field that breaks its rule, says what it needs and which value the page uses instead,
+// and moves the message under the row of the first bad field. Call it after read().
 function validate(){
-  const bad=[];
+  const bad=[],skip=$('minimax').checked?['wxy','wz']:[];
   for(const [id,[kind,min]] of Object.entries(rules)){
     const el=$(id),x=Number(el.value);
-    const ok=el.value.trim()!==''&&Number.isFinite(x)&&(kind==='pos'?x>0:x>=min)&&(kind!=='int'||Number.isInteger(x));
+    const ok=skip.includes(id)||el.value.trim()!==''&&Number.isFinite(x)&&(kind==='pos'?x>0:x>=min)&&(kind!=='int'||Number.isInteger(x));
     el.setAttribute('aria-invalid',String(!ok));
-    if(!ok)bad.push(`${el.labels[0].textContent} needs ${ruleText[kind](min)}`);
+    if(!ok)bad.push([el,`${el.labels[0].textContent} needs ${ruleText[kind](min)}. The page uses ${+inUse(id).toPrecision(6)} until then.`]);
   }
-  $('inputErr').textContent=bad.length?`${bad.join('. ')}. Until then the page uses a fallback value.`:'';
-  return bad.length;
+  if(!bad.length&&S.cmin>S.cmax){
+    ['cmin','cmax'].forEach(id=>$(id).setAttribute('aria-invalid','true'));
+    bad.push([$('cmin'),'Chunk min MiB is larger than chunk max MiB.']);
+  }
+  const msg=$('inputErr');
+  msg.textContent=bad.map(b=>b[1]).join(' ');
+  if(bad.length)(bad[0][0].closest('.row,.row2')??bad[0][0]).after(msg);else $('f').append(msg);
+  return bad.filter(b=>b[1].includes('until then')).length;
 }
 // A preset button shows as pressed while every field it sets still holds its value.
 function markPresets(){
@@ -332,10 +343,9 @@ function markPresets(){
     b.setAttribute('aria-pressed',String(Object.keys(p).every(k=>Number($(k).value)===p[k])))});
 }
 function compute(){
-  badInputs=validate();
   $('wxy').disabled=$('wz').disabled=$('minimax').checked;
   markPresets();
-  read();results=candidates();
+  read();badInputs=validate();results=candidates();
   selIdx=0;render();save();
 }
 function render(){
@@ -343,7 +353,8 @@ function render(){
   const empty=!results.length;
   document.querySelectorAll('[data-copy]').forEach(b=>b.disabled=empty);
   $('fitsCard').style.opacity=empty?'.5':'';
-  $('chunkNote').textContent=badInputs?'Some inputs are not valid, so the page uses fallback values. See the form.':'';
+  $('chunkNote').textContent=badInputs?'Some inputs are not valid, so this result uses other values. See the form.':'';
+  $('chunk').classList.toggle('dim',!!badInputs);$('shard').classList.toggle('dim',!!badInputs);
   if(empty){
     $('chunk').textContent='No fit';$('shard').textContent='–';
     ['shardInfo','tp','ts','dp','ds','rs','totals','zc','tc','fld','fdp','fds','fvsd','analytic'].forEach(i=>$(i).textContent='');
@@ -467,13 +478,14 @@ $('f').addEventListener('input',compute);
 $('f').addEventListener('submit',e=>e.preventDefault());
 document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{const p=presets[b.dataset.p];for(const k in p)$(k).value=p[k];compute()}));
 // A click anywhere on a row picks it; the button in its first cell gives keyboards the same.
-// render() rebuilds the table, so put the focus back on the chosen button, then bring the result into view.
+// render() rebuilds the table, so put the focus back on the chosen button. A pointer click also brings the
+// result into view; a keyboard pick keeps its place and hears the live message.
 const pick=e=>{
   const tr=e.target.closest('tr[data-i]');if(!tr)return;
   selIdx=+tr.dataset.i;render();
   $('tb').querySelector(`button[data-i="${selIdx}"]`)?.focus({preventScroll:true});
   const r=results[selIdx];$('liveMsg').textContent=`Showing candidate ${selIdx+1}: chunk ${r.c.join(' by ')}, ${fmtB(r.cb)}.`;
-  if($('resultCard').getBoundingClientRect().top<0)$('resultCard').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  if(e.detail>0&&$('resultCard').getBoundingClientRect().top<0)$('resultCard').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 };
 $('tb').addEventListener('click',pick);
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
