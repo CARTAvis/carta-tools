@@ -1,0 +1,15 @@
+# zarr-chunk-advisor
+
+A single HTML page that suggests a Zarr v3 chunk and shard shape for a 3D cube. Open
+`zarr-chunk-advisor.html` in a browser; it needs no server and no install.
+
+The page scores every power-of-two chunk shape for two reads: a full xy plane, and the z-profile of
+a small xy region. The cost model adds a latency per chunk to the bytes read divided by the
+bandwidth. It also shows the same cube as an uncompressed FITS file for comparison.
+
+The latency per chunk decides the answer. Measure one chunk read (I/O and decompression) on the
+target storage and enter it, instead of relying on the presets.
+
+The page prints the chosen layout as zarr-python and TensorStore code. To use it with
+[fits2zarr](../fits2zarr), put z on the frequency axis and x, y on l, m. For example, chunk
+256 × 256 × 16 with shard 1024 × 1024 × 256 becomes `--chunks 0,16,0,256,256 --shards 0,256,0,1024,1024`.
