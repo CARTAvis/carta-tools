@@ -22,7 +22,7 @@ const m = vm.runInNewContext(
 // The form's default values, as the page reads them. The test "the defaults match the form" keeps them in step.
 const DEFAULTS = {
   nx: "2048", ny: "2048", nz: "80000", dtype: "4", region: "1", wxy: "1", wz: "1", minimax: false, square: false,
-  lat: "1", bw: "1000", threads: "8", cmin: "1", cmax: "8", starget: "1024", fseek: "0.1", fblock: "4",
+  lat: "1", bw: "1000", threads: "8", sf: "1.5", cmin: "1", cmax: "8", starget: "1024", fseek: "0.1", fblock: "4",
 };
 const use = (over = {}) => m.use({ ...DEFAULTS, ...Object.fromEntries(Object.entries(over).map(([k, v]) => [k, typeof v === "number" ? String(v) : v])) });
 
@@ -158,7 +158,7 @@ test("the defaults match the form", () => {
 });
 
 // A 1024^3 float32 cube in 64^3 chunks of 1 MiB, at 1 ms per chunk, 1000 MiB/s and 8 threads.
-const CUBE = { nx: 1024, ny: 1024, nz: 1024, lat: 1, bw: 1000, threads: 8 };
+const CUBE = { nx: 1024, ny: 1024, nz: 1024, lat: 1, bw: 1000, threads: 8, sf: 1 };
 
 test("a plane and a one-pixel z-profile cost latency per round of threads plus bytes over bandwidth", () => {
   use(CUBE);
@@ -177,6 +177,16 @@ test("a partial chunk at the edge still counts, and the data type sets the chunk
   const r = m.evaluate(64, 64, 64);
   assert.equal(r.np, 256); // 1000 / 64 rounds up to 16 chunks along x and y
   assert.equal(r.cb, 2 * m.MiB);
+});
+
+test("the spectrum factor scales the bytes of a spectrum, not its latency or a plane", () => {
+  use({ ...CUBE, sf: 2 });
+  const r = m.evaluate(64, 64, 64);
+  close(r.tp, 32 * 0.001 + 256 / 1000, "plane time");
+  close(r.ts, 2 * 0.001 + (2 * 16) / 1000, "z-profile time");
+  close(r.tsMax, 2 * 0.001 + (2 * 16) / 1000, "slowest placement");
+  assert.equal(use({ sf: "" }).sf, 1.5);
+  assert.equal(use({ sf: "0" }).sf, 1.5);
 });
 
 test("a two-pixel region averages over its placements", () => {
