@@ -20,7 +20,7 @@ The page prints the chosen layout as zarr-python and TensorStore code. To use it
 ## Tests
 
 `tests/model.test.mjs` checks the cost model, the code between `model:begin` and `model:end` in the
-page. It needs only Node 22 or later:
+page. It needs only Node; CI runs Node 24:
 
 ```bash
 node --test convert/zarr-chunk-advisor/tests/*.test.mjs

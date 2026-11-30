@@ -3,7 +3,7 @@
 // Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Checks the cost model of zarr-chunk-advisor.html. Run with: node --test convert/zarr-chunk-advisor/tests/
+// Checks the cost model of zarr-chunk-advisor.html. Run with: node --test convert/zarr-chunk-advisor/tests/*.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -15,10 +15,10 @@ const m = vm.runInNewContext(
   `${model}
   let S = {};
   ({ use: (raw) => { S = parseInputs(raw); return S; }, MiB, KiB,
-     pow2, exp1d, range1d, hitMin1d, evaluate, fitsModel, chooseShard, parseInputs, candidates })`,
+     pow2, exp1d, range1d, hitMin1d, cost, evaluate, fitsModel, chooseShard, parseInputs, candidates })`,
 );
 
-// The form's default values, as the page reads them.
+// The form's default values, as the page reads them. The test "the defaults match the form" keeps them in step.
 const DEFAULTS = {
   nx: "2048", ny: "2048", nz: "80000", dtype: "4", region: "1", wxy: "1", wz: "1", minimax: false, square: false,
   lat: "1", bw: "1000", threads: "8", cmin: "0.25", cmax: "8", starget: "1024", fseek: "0.1", fblock: "4",
@@ -52,6 +52,14 @@ test("exp1d and hitMin1d match every start offset within a chunk", () => {
       assert.ok(Math.abs(m.hitMin1d(w, c, r) - share) < 1e-9, `hitMin1d c=${c} w=${w}`);
     }
   }
+});
+
+test("exp1d counts every chunk of a region as wide as the axis, and no more chunks than the axis has", () => {
+  assert.equal(m.exp1d(100, 32, 100), 4);
+  assert.equal(m.exp1d(150, 32, 100), 4);
+  assert.equal(m.exp1d(90, 64, 100), 2);
+  assert.equal(m.exp1d(1, 64, 1024), 1);
+  assert.equal(m.exp1d(2, 64, 1024), 65 / 64);
 });
 
 test("a FITS z-profile never reads more than the file holds", () => {
@@ -137,4 +145,119 @@ test("odd inputs give finite numbers", () => {
       }
     }
   }
+});
+
+const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-12 * Math.max(1, Math.abs(expected)), `${what}: ${actual} != ${expected}`);
+
+test("the defaults match the form", () => {
+  const form = Object.fromEntries([...html.matchAll(/<input id="(\w+)" type="number"[^>]*value="([^"]*)"/g)].map((x) => [x[1], x[2]]));
+  for (const [k, v] of Object.entries(form)) assert.equal(DEFAULTS[k], v, k);
+  assert.equal(Object.keys(form).length + 3, Object.keys(DEFAULTS).length); // plus dtype, minimax and square
+  assert.match(html, /<option value="4" selected>/);
+});
+
+// A 1024^3 float32 cube in 64^3 chunks of 1 MiB, at 1 ms per chunk, 1000 MiB/s and 8 threads.
+const CUBE = { nx: 1024, ny: 1024, nz: 1024, lat: 1, bw: 1000, threads: 8 };
+
+test("a plane and a one-pixel z-profile cost latency per round of threads plus bytes over bandwidth", () => {
+  use(CUBE);
+  const r = m.evaluate(64, 64, 64);
+  assert.equal(r.cb, m.MiB);
+  assert.equal(r.np, 256); // 16 x 16 chunks
+  close(r.tp, 32 * 0.001 + 256 / 1000, "plane time"); // 32 rounds of 8 reads, 256 MiB
+  assert.equal(r.ns, 16); // one chunk column, 16 chunks deep
+  close(r.ts, 2 * 0.001 + 16 / 1000, "z-profile time");
+  assert.deepEqual([r.nsMin, r.nsMax, r.pIn], [16, 16, 1]);
+  close(r.score, r.tp + r.ts, "score");
+});
+
+test("a partial chunk at the edge still counts, and the data type sets the chunk size", () => {
+  use({ ...CUBE, nx: 1000, ny: 1000, dtype: "8" });
+  const r = m.evaluate(64, 64, 64);
+  assert.equal(r.np, 256); // 1000 / 64 rounds up to 16 chunks along x and y
+  assert.equal(r.cb, 2 * m.MiB);
+});
+
+test("a two-pixel region averages over its placements", () => {
+  use({ ...CUBE, region: 2 });
+  const r = m.evaluate(64, 64, 64);
+  close(r.ns, (65 / 64) ** 2 * 16, "average chunks");
+  close(r.ts, 3 * 0.001 + r.ns / 1000, "z-profile time"); // 16.5 chunks take 3 rounds
+  assert.deepEqual([r.nsMin, r.nsMax], [16, 64]);
+  close(r.pIn, (63 / 64) ** 2, "share at the minimum");
+  close(r.tsMax, 8 * 0.001 + 64 / 1000, "slowest placement");
+});
+
+test("the score weighs the two reads, or takes the slower one", () => {
+  use({ ...CUBE, wxy: 2, wz: 0.5 });
+  let r = m.evaluate(64, 64, 64);
+  close(r.score, 2 * r.tp + 0.5 * r.ts, "weighted");
+  use({ ...CUBE, minimax: true });
+  r = m.evaluate(64, 64, 64);
+  close(r.score, Math.max(r.tp, r.ts), "minimax");
+  assert.deepEqual([use({ wxy: 0, wz: 0 }).wxy, use({ wxy: 0, wz: 0 }).wz], [1, 1]);
+});
+
+test("the defaults recommend a known chunk and shard", () => {
+  use();
+  const best = m.candidates()[0];
+  assert.equal(JSON.stringify([best.c, m.chooseShard(best.c)]), "[[64,32,32],[256,128,8192]]");
+});
+
+test("a shard grows until another doubling would pass the shard size or the image", () => {
+  use({ ...CUBE });
+  assert.equal(JSON.stringify(m.chooseShard([64, 64, 64])), "[1024,512,512]");
+  for (const shape of [[2048, 2048, 80000], [512, 512, 1000], [4096, 100, 1000], [1000, 1000, 7]]) {
+    for (const starget of [1, 64, 1024]) {
+      const S = use({ nx: shape[0], ny: shape[1], nz: shape[2], starget });
+      for (const r of m.candidates()) {
+        const sh = m.chooseShard(r.c);
+        const d = [S.nx, S.ny, S.nz];
+        sh.forEach((len, i) => {
+          const cap = Math.ceil(d[i] / r.c[i]) * r.c[i];
+          assert.ok(len <= cap, `shard ${sh} passes the image along axis ${i}`);
+          const grown = sh.map((x, j) => (j === i ? Math.min(2 * x, cap) : x));
+          const full = grown[i] === len || grown[0] * grown[1] * grown[2] * S.item > S.starget;
+          assert.ok(full, `shard ${sh} for chunk ${r.c} could still grow along axis ${i}`);
+        });
+      }
+    }
+  }
+});
+
+test("a FITS plane is one read, and a narrow z-profile reads each row of the region", () => {
+  // 2048 x 2048 float32 rows are 8 KiB apart, more than the 4 KiB minimum read.
+  use({ nz: 100, region: 4 });
+  const F = m.fitsModel();
+  close(F.tp, 0.0001 + 16 / 1000, "plane time");
+  assert.deepEqual([F.per, F.n, F.each], [4, 400, 4096]);
+  close(F.ts, Math.ceil(400 / 8) * 0.0001 + (400 * 4096) / m.MiB / 1000, "z-profile time");
+  // 100 x 100 float32 rows are 400 B apart, so one 512 B read covers both rows of a 2-pixel region.
+  use({ nx: 100, ny: 100, nz: 10, region: 2, fblock: 0.5 });
+  const R = m.fitsModel();
+  assert.deepEqual([R.per, R.n, R.each, R.bs], [1, 10, 512, 5120]);
+  // float16 has no FITS type, so the file holds it as float32.
+  use({ nx: 10, ny: 10, nz: 10, dtype: "2.f" });
+  const H = m.fitsModel();
+  assert.deepEqual([H.fi, H.bitpix, H.size], [4, -32, 2880 + Math.ceil(4000 / 2880) * 2880]);
+});
+
+test("candidates keep the xy shape near the image's aspect ratio, and the fallback needs a cube below the window", () => {
+  const S = use({ nx: 4096, ny: 100, nz: 1000 });
+  for (const r of m.candidates()) {
+    const ratio = r.c[0] / r.c[1] / (S.nx / S.ny);
+    assert.ok(ratio >= 0.25 && ratio <= 4, `chunk ${r.c}`);
+  }
+  use({ cmin: 0.01, cmax: 0.02 }); // 2048 x 2048 x 80000 has no chunk this small with these shapes
+  assert.ok(m.candidates().every((r) => r.cb <= 0.02 * m.MiB));
+  use({ nx: 64, ny: 64, nz: 64, cmax: 0.5 }); // 1 MiB cube, above the window
+  assert.ok(m.candidates().every((r) => r.cb <= 0.5 * m.MiB));
+});
+
+test("size fields keep zero for the minimum and fall back otherwise", () => {
+  assert.equal(use({ cmin: 0 }).cmin, 0);
+  assert.equal(use({ cmin: -1 }).cmin, 0.25 * m.MiB);
+  assert.equal(use({ cmax: 0 }).cmax, 8 * m.MiB);
+  assert.equal(use({ starget: "" }).starget, 1024 * m.MiB);
+  assert.equal(use({ dtype: "constructor" }).item, 4);
 });
