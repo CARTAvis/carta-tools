@@ -21,6 +21,12 @@ yield, is set by the CPU, not by the disk. The model fits their planes to within
 predicts their spectra 1.2 to 3 times too fast. The default chunk minimum of 1 MiB is the smallest
 size measured there.
 
+A link can fill the form: any field named in the query string takes that value, and the others keep
+the last visit's or the default. For example, `zarr-chunk-advisor.html?lat=0.63&bw=2300&threads=4`
+sets the latency per chunk, the decode rate and the I/O threads. A data type can be named, as in
+`dtype=float64`, and the check boxes take `1` or `0`. "Copy a link to these settings" writes a link
+with every field.
+
 The page prints the chosen layout as zarr-python and TensorStore code. To use it with
 [fits2zarr](../fits2zarr), put z on the frequency axis and x, y on l, m. For example, chunk
 256 × 256 × 16 with shard 1024 × 1024 × 256 becomes `--chunks 0,16,0,256,256 --shards 0,256,0,1024,1024`.

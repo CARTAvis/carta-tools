@@ -140,6 +140,7 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
         <div><label for="fseek">FITS seek ms</label><input id="fseek" type="number" min="0" step="0.05" value="0.1"></div>
         <div><label for="fblock">FITS min I/O KiB</label><input id="fblock" type="number" min="0.5" step="0.5" value="4"></div>
       </div>
+      <button type="button" id="copyLink" aria-live="polite" style="margin-top:16px">Copy a link to these settings</button>
       <p class="err" id="inputErr" role="status"></p>
     </form>
 
@@ -299,19 +300,47 @@ function candidates(){
   const skew=r=>Math.abs(Math.log2(r.c[0]/r.c[1]));
   return out.sort((a,b)=>a.score-b.score||skew(a)-skew(b)||b.c[0]-a.c[0]);
 }
+// The form fields, in the order a link lists them.
+const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','cmin','cmax','starget','fseek','fblock'];
+const flags=['minimax','square'];
+// Reads form values from a query string such as "?lat=0.63&bw=2300&threads=4". It ignores names it
+// does not know. A data type may be given by name ("float64") or by its form value ("8").
+function fromQuery(search){
+  const q=new URLSearchParams(search),raw={};
+  for(const id of ids){
+    if(!q.has(id))continue;
+    const v=q.get(id);
+    if(flags.includes(id))raw[id]=['1','true','on','yes'].includes(v.toLowerCase());
+    else if(id==='dtype')raw[id]=Object.hasOwn(dtypes,v)?v:Object.keys(dtypes).find(k=>dtypes[k]===v);
+    else raw[id]=v;
+    if(raw[id]===undefined)delete raw[id];
+  }
+  return raw;
+}
+// Writes form values as a query string that fromQuery() reads back. A data type is written by name.
+function toQuery(raw){
+  const q=new URLSearchParams();
+  for(const id of ids)if(id in raw)q.set(id,flags.includes(id)?(raw[id]?'1':'0'):id==='dtype'?dtypes[raw[id]]??raw[id]:raw[id]);
+  return '?'+q.toString();
+}
 // model:end
 
 const $=id=>document.getElementById(id);
-const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','cmin','cmax','starget','fseek','fblock'];
 // The measured presets are fitted to cold plane reads of Blosc zstd 5 float32 cubes in
 // carta-zarr's docs/measurements/chunk-size.md. They fit planes to within 4 to 8%.
 const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,fseek:20,fblock:64},
   m_ssd:{lat:0.03,bw:9100,threads:4,fseek:0.1,fblock:4},m_nvme:{lat:0.63,bw:2300,threads:4,fseek:0.1,fblock:4},m_lustre:{lat:3.2,bw:3500,threads:8,fseek:2,fblock:64}};
 let S={},results=[],selIdx=0,badInputs=0;
 const isChk=i=>$(i).type==='checkbox';
-function read(){S=parseInputs(Object.fromEntries(ids.map(i=>[i,isChk(i)?$(i).checked:$(i).value])))}
+function read(){S=parseInputs(formValues())}
 function save(){try{const o={};ids.forEach(i=>o[i]=isChk(i)?$(i).checked:$(i).value);localStorage.setItem('zca',JSON.stringify(o))}catch(e){}}
-function load(){try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o)ids.forEach(i=>{if(o[i]!==undefined){if(isChk(i))$(i).checked=o[i];else $(i).value=o[i]}})}catch(e){}}
+// Fills the form from the last visit, then from the link, so a value in the link wins.
+function load(){
+  const fill=o=>ids.forEach(i=>{if(o[i]!==undefined){if(isChk(i))$(i).checked=o[i];else $(i).value=o[i]}});
+  try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o)fill(o)}catch(e){}
+  fill(fromQuery(location.search));
+}
+const formValues=()=>Object.fromEntries(ids.map(i=>[i,isChk(i)?$(i).checked:$(i).value]));
 
 // Each field's rule. parseInputs() uses a fallback value for a value that breaks it, and the form marks the field.
 const rules={nx:['int',1],ny:['int',1],nz:['int',1],region:['int',1],threads:['int',1],wxy:['num',0],wz:['num',0],
@@ -495,6 +524,12 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',a
   catch(e){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected — press Ctrl/⌘+C'}
   setTimeout(()=>b.textContent='Copy',1800);
 }));
+$('copyLink').addEventListener('click',async()=>{
+  const b=$('copyLink'),url=location.href.split(/[?#]/)[0]+toQuery(formValues());
+  try{await navigator.clipboard.writeText(url);b.textContent='Link copied'}
+  catch(e){window.prompt('Copy this link:',url)}
+  setTimeout(()=>b.textContent='Copy a link to these settings',1800);
+});
 load();compute();
 }
 </script>
