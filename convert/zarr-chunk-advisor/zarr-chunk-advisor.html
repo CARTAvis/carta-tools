@@ -105,6 +105,12 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
         <button type="button" data-p="nfs">Lustre / NFS</button>
         <button type="button" data-p="s3">Object store</button>
       </div>
+      <div class="k" style="margin-top:10px" title="Fitted to the cold plane reads in carta-zarr docs/measurements/chunk-size.md">Measured, one user</div>
+      <div class="presets">
+        <button type="button" data-p="m_ssd" title="Apple M4 Pro, internal SSD, 4 I/O threads">Mac mini SSD</button>
+        <button type="button" data-p="m_nvme" title="Intel i7-14700F, local NVMe, 4 I/O threads">NVMe workstation</button>
+        <button type="button" data-p="m_lustre" title="Lustre 2.15, 8 stripes of 4 MiB, 8 I/O threads">Lustre</button>
+      </div>
       <div class="row">
         <div><label for="lat">ms / chunk</label><input id="lat" type="number" min="0" step="0.1" value="1"></div>
         <div><label for="bw">MiB/s</label><input id="bw" type="number" min="1" value="1000"></div>
@@ -270,7 +276,10 @@ function candidates(){
 
 const $=id=>document.getElementById(id);
 const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','cmin','cmax','starget','fseek','fblock'];
-const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,fseek:20,fblock:64}};
+// The measured presets are fitted to cold plane reads of Blosc zstd 5 float32 cubes in
+// carta-zarr's docs/measurements/chunk-size.md. They fit planes to within 4 to 8%.
+const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,fseek:20,fblock:64},
+  m_ssd:{lat:0.03,bw:9100,threads:4,fseek:0.1,fblock:4},m_nvme:{lat:0.63,bw:2300,threads:4,fseek:0.1,fblock:4},m_lustre:{lat:3.2,bw:3500,threads:8,fseek:2,fblock:64}};
 let S={},results=[],selIdx=0;
 const isChk=i=>$(i).type==='checkbox';
 function read(){S=parseInputs(Object.fromEntries(ids.map(i=>[i,isChk(i)?$(i).checked:$(i).value])))}
