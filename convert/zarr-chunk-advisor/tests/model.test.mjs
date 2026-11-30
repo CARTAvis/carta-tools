@@ -15,7 +15,8 @@ const m = vm.runInNewContext(
   `${model}
   let S = {};
   ({ use: (raw) => { S = parseInputs(raw); return S; }, MiB, KiB,
-     pow2, exp1d, range1d, hitMin1d, cost, evaluate, fitsModel, chooseShard, parseInputs, candidates })`,
+     pow2, exp1d, range1d, hitMin1d, cost, evaluate, fitsModel, chooseShard, parseInputs, candidates, fromQuery, toQuery, ids })`,
+  { URLSearchParams }, // the browser gives the page this; a new context does not have it
 );
 
 // The form's default values, as the page reads them. The test "the defaults match the form" keeps them in step.
@@ -260,4 +261,18 @@ test("size fields keep zero for the minimum and fall back otherwise", () => {
   assert.equal(use({ cmax: 0 }).cmax, 8 * m.MiB);
   assert.equal(use({ starget: "" }).starget, 1024 * m.MiB);
   assert.equal(use({ dtype: "constructor" }).item, 4);
+});
+
+test("a link fills the fields it names, and ignores names it does not know", () => {
+  const raw = m.fromQuery("?lat=0.63&bw=2300&threads=4&dtype=float64&square=1&minimax=0&colour=red");
+  assert.equal(JSON.stringify(raw), '{"dtype":"8","minimax":false,"square":true,"lat":"0.63","bw":"2300","threads":"4"}');
+  assert.equal(m.fromQuery("?dtype=8").dtype, "8");
+  assert.equal("dtype" in m.fromQuery("?dtype=complex64"), false);
+});
+
+test("a link written from the form reads back the same values", () => {
+  const raw = { ...DEFAULTS, dtype: "2.f", square: true, lat: "0.03" };
+  const query = m.toQuery(raw);
+  assert.match(query, /dtype=float16/);
+  assert.equal(JSON.stringify(m.fromQuery(query)), JSON.stringify(Object.fromEntries(m.ids.map((id) => [id, raw[id]]))));
 });
