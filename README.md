@@ -4,7 +4,8 @@ Tools for CARTA developers and site operators that are not part of a CARTA relea
 for CARTA, and measuring how CARTA performs.
 
 A tool belongs here when more than one person uses it and it does not belong to a single CARTA
-component. A tool lives in its own directory, with a README, its pinned dependencies and its tests.
+component. A tool lives in its own directory, with a README. A command-line tool also has its
+pinned dependencies and its tests.
 
 ## Tools
 
