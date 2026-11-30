@@ -1,7 +1,8 @@
 # zarr-chunk-advisor
 
-A single HTML page that suggests a Zarr v3 chunk and shard shape for a 3D cube. Open
-`zarr-chunk-advisor.html` in a browser; it needs no server and no install.
+A single HTML page that suggests a Zarr v3 chunk and shard shape for a 3D cube. Use it at
+<https://cartavis.org/carta-tools/zarr-chunk-advisor.html>, or open `zarr-chunk-advisor.html` in a
+browser; it needs no server and no install. The `pages` workflow publishes it from `main`.
 
 The page scores chunk shapes for two reads: a full xy plane, and the spectrum (z-profile) of a small
 xy region. Each chunk length is a power of two or the whole axis. Only chunks within the size window
