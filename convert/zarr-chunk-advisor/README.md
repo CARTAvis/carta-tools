@@ -13,6 +13,12 @@ also shows the same cube as an uncompressed FITS file for comparison.
 The latency per chunk decides the answer. Measure one chunk read (I/O and decompression) on the
 target storage and enter it, instead of relying on the presets.
 
+Three presets are measured: a Mac mini's SSD, a workstation's NVMe and Lustre. They are fitted to
+the cold plane reads in carta-zarr's
+[chunk-size report](https://github.com/CARTAvis/carta-zarr/blob/dev/docs/measurements/chunk-size.md).
+On those machines the bandwidth is set by decompression on the CPU, not by the disk. The model fits
+their planes to within 4 to 8%, but predicts their spectra 1.2 to 3 times too fast.
+
 The page prints the chosen layout as zarr-python and TensorStore code. To use it with
 [fits2zarr](../fits2zarr), put z on the frequency axis and x, y on l, m. For example, chunk
 256 × 256 × 16 with shard 1024 × 1024 × 256 becomes `--chunks 0,16,0,256,256 --shards 0,256,0,1024,1024`.
