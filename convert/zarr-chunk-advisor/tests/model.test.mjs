@@ -21,7 +21,7 @@ const m = vm.runInNewContext(
 // The form's default values, as the page reads them. The test "the defaults match the form" keeps them in step.
 const DEFAULTS = {
   nx: "2048", ny: "2048", nz: "80000", dtype: "4", region: "1", wxy: "1", wz: "1", minimax: false, square: false,
-  lat: "1", bw: "1000", threads: "8", cmin: "0.25", cmax: "8", starget: "1024", fseek: "0.1", fblock: "4",
+  lat: "1", bw: "1000", threads: "8", cmin: "1", cmax: "8", starget: "1024", fseek: "0.1", fblock: "4",
 };
 const use = (over = {}) => m.use({ ...DEFAULTS, ...Object.fromEntries(Object.entries(over).map(([k, v]) => [k, typeof v === "number" ? String(v) : v])) });
 
@@ -201,7 +201,7 @@ test("the score weighs the two reads, or takes the slower one", () => {
 test("the defaults recommend a known chunk and shard", () => {
   use();
   const best = m.candidates()[0];
-  assert.equal(JSON.stringify([best.c, m.chooseShard(best.c)]), "[[64,32,32],[256,128,8192]]");
+  assert.equal(JSON.stringify([best.c, m.chooseShard(best.c)]), "[[64,64,64],[256,128,8192]]");
 });
 
 test("a shard grows until another doubling would pass the shard size or the image", () => {
@@ -256,7 +256,7 @@ test("candidates keep the xy shape near the image's aspect ratio, and the fallba
 
 test("size fields keep zero for the minimum and fall back otherwise", () => {
   assert.equal(use({ cmin: 0 }).cmin, 0);
-  assert.equal(use({ cmin: -1 }).cmin, 0.25 * m.MiB);
+  assert.equal(use({ cmin: -1 }).cmin, 1 * m.MiB);
   assert.equal(use({ cmax: 0 }).cmax, 8 * m.MiB);
   assert.equal(use({ starget: "" }).starget, 1024 * m.MiB);
   assert.equal(use({ dtype: "constructor" }).item, 4);
