@@ -33,9 +33,9 @@ input,select{width:100%;font:16px Inter,sans-serif;padding:9px 10px;min-height:4
 input[aria-invalid=true]{border:2px solid var(--red)}
 input:disabled{opacity:.45}
 .err{font-size:13px;color:var(--ink);margin:8px 0 0;border-left:3px solid var(--red);padding-left:8px}.err:empty{display:none}
-input:focus-visible,select:focus-visible,button:focus-visible,tr:focus-visible{outline:2px solid var(--red);outline-offset:2px}
-.chk{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:15px;color:var(--ink)!important}
-.chk input{width:22px;min-height:22px;height:22px;accent-color:var(--red)}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.ctl .chk{display:flex;align-items:center;gap:10px;margin:14px 0 0;font-size:15px;color:var(--ink)}
+.chk input{flex:none;width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--red)}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 button{font:500 14px Inter,sans-serif;min-height:40px;padding:8px 12px;border-radius:7px;border:1px solid var(--ctl);background:var(--bg);color:var(--ink);cursor:pointer}
 button:hover{border-color:var(--ink)}
@@ -71,6 +71,8 @@ td{padding:8px 10px;border-bottom:1px solid var(--grid);text-align:right;white-s
 th:first-child,td:first-child{text-align:left}
 tbody tr{cursor:pointer}tbody tr:hover{background:var(--grid)}
 tr.sel td{font-weight:600}tr.sel td:first-child{box-shadow:inset 3px 0 var(--red)}
+.pickb{min-height:32px;padding:4px 8px;font:inherit;font-variant-numeric:tabular-nums}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .codehead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
 pre{margin:0;background:var(--bg);border-radius:7px;padding:12px;font:13px/1.5 "JetBrains Mono",monospace;max-height:420px}
@@ -140,7 +142,8 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
     </form>
 
     <div class="out">
-      <div class="card dial">
+      <div class="card dial" id="resultCard">
+        <p class="sr" id="liveMsg" aria-live="polite"></p>
         <div>
           <div class="k" id="pickLabel">Recommended chunk (x × y × z)</div>
           <div class="big" id="chunk">–</div>
@@ -182,8 +185,9 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 
       <div class="card wide">
         <h2>Top candidates</h2>
+        <p class="hint" id="tieNote"></p>
         <div class="scroll"><table>
-          <thead><tr><th>Chunk x×y×z</th><th>Size</th><th>Plane chunks</th><th class="hide-s">Plane bytes</th><th>Plane time</th><th>Spectrum chunks (min–max)</th><th class="hide-s">Spectrum time (avg)</th><th>Spectrum time (min–max)</th><th id="scoreHead">Score (s)</th></tr></thead>
+          <thead><tr><th scope="col">#</th><th scope="col">Chunk x×y×z</th><th scope="col">Size</th><th scope="col">Plane chunks</th><th scope="col" class="hide-s">Plane bytes</th><th scope="col">Plane time</th><th scope="col">Spectrum chunks (min–max)</th><th scope="col" class="hide-s">Spectrum time (avg)</th><th scope="col">Spectrum time (min–max)</th><th scope="col" id="scoreHead">Score (s)</th></tr></thead>
           <tbody id="tb"></tbody>
         </table></div>
         <p class="hint" id="analytic"></p>
@@ -348,7 +352,7 @@ function render(){
     $('chunkNote').textContent=S.cmin>S.cmax
       ?'Chunk min MiB is larger than chunk max MiB. Make the minimum smaller.'
       :`No chunk shape is between ${fmtB(S.cmin)} and ${fmtB(S.cmax)}. Widen the chunk size window.`;
-    tb.innerHTML='';$('notes').innerHTML='';drawPlot();return;
+    tb.innerHTML='';$('tieNote').textContent='';$('notes').innerHTML='';drawPlot();return;
   }
   const r=results[selIdx],[cx,cy,cz]=r.c,sh=chooseShard(r.c),[sx,sy,sz]=sh;
   $('pickLabel').textContent=selIdx===0?'Recommended chunk (x × y × z)':`Candidate #${selIdx+1} chunk (x × y × z)`;
@@ -371,8 +375,11 @@ function render(){
   $('scoreHead').textContent=S.minimax?'Slower read (s)':'Score (s)';
 
   const rng=(a,b,f)=>a===b?f(a):`${f(a)}–${f(b)}`;
-  tb.innerHTML=results.slice(0,12).map((q,i)=>`<tr tabindex="0" data-i="${i}" class="${i===selIdx?'sel':''}"><td>${q.c.join('×')}</td><td>${fmtB(q.cb)}</td><td>${q.np.toLocaleString()}</td><td class="hide-s">${fmtB(q.bp)}</td><td>${fmtT(q.tp)}</td><td>${rng(q.nsMin,q.nsMax,v=>v.toLocaleString())}</td><td class="hide-s">${fmtT(q.ts)}</td><td>${rng(q.tsMin,q.tsMax,fmtT)}</td><td>${q.score.toFixed(3)}</td></tr>`).join('');
+  tb.innerHTML=results.slice(0,12).map((q,i)=>`<tr data-i="${i}" class="${i===selIdx?'sel':''}"><td>${i+1}</td><td><button type="button" class="pickb" data-i="${i}" aria-pressed="${i===selIdx}">${q.c.join('×')}</button></td><td>${fmtB(q.cb)}</td><td>${q.np.toLocaleString()}</td><td class="hide-s">${fmtB(q.bp)}</td><td>${fmtT(q.tp)}</td><td>${rng(q.nsMin,q.nsMax,v=>v.toLocaleString())}</td><td class="hide-s">${fmtT(q.ts)}</td><td>${rng(q.tsMin,q.tsMax,fmtT)}</td><td>${q.score.toFixed(3)}</td></tr>`).join('');
 
+  // Candidates tie when their scores are equal up to rounding; the sort lists the squarest first.
+  const ties=results.filter(q=>Math.abs(q.score-results[0].score)<=1e-12*results[0].score).length;
+  $('tieNote').textContent=ties>1?`${ties} candidates tie for the best score; the squarest xy chunk is listed first.`:'';
   const V=1*MiB/S.item,cxy=Math.sqrt(V*S.nx*S.ny/S.nz*((S.wxy||1e-9)/(S.wz||1e-9))),ax=S.square?Math.sqrt(cxy):Math.sqrt(cxy*S.nx/S.ny);
   // The estimate balances weighted plane and spectrum time, so it means nothing for minimax or a zero weight.
   const clamp=(x,n)=>Math.min(Math.max(x,1),n),ex=clamp(ax,S.nx),ey=clamp(cxy/ax,S.ny),ez=clamp(V/(ex*ey),S.nz);
@@ -459,10 +466,16 @@ const ro=new ResizeObserver(drawPlot);ro.observe(svg);
 $('f').addEventListener('input',compute);
 $('f').addEventListener('submit',e=>e.preventDefault());
 document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{const p=presets[b.dataset.p];for(const k in p)$(k).value=p[k];compute()}));
-// render() rebuilds the table, so put the focus back on the chosen row.
-const pick=e=>{const tr=e.target.closest('tr[data-i]');if(!tr)return;selIdx=+tr.dataset.i;render();$('tb').querySelector(`tr[data-i="${selIdx}"]`)?.focus()};
+// A click anywhere on a row picks it; the button in its first cell gives keyboards the same.
+// render() rebuilds the table, so put the focus back on the chosen button, then bring the result into view.
+const pick=e=>{
+  const tr=e.target.closest('tr[data-i]');if(!tr)return;
+  selIdx=+tr.dataset.i;render();
+  $('tb').querySelector(`button[data-i="${selIdx}"]`)?.focus({preventScroll:true});
+  const r=results[selIdx];$('liveMsg').textContent=`Showing candidate ${selIdx+1}: chunk ${r.c.join(' by ')}, ${fmtB(r.cb)}.`;
+  if($('resultCard').getBoundingClientRect().top<0)$('resultCard').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+};
 $('tb').addEventListener('click',pick);
-$('tb').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}});
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
   const el=$(b.dataset.copy);
   try{await navigator.clipboard.writeText(el.textContent);b.textContent='Copied'}
