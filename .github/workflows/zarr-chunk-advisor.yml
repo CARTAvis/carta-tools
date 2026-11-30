@@ -1,0 +1,38 @@
+# This file is part of the CARTA Image Viewer: https://github.com/CARTAvis/carta-tools
+# Copyright 2026- Academia Sinica Institute of Astronomy and Astrophysics (ASIAA),
+# Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Tests the cost model of zarr-chunk-advisor in Node. Runs only when the page or this workflow changes.
+name: zarr-chunk-advisor
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - convert/zarr-chunk-advisor/**
+      - .github/workflows/zarr-chunk-advisor.yml
+  pull_request:
+    paths:
+      - convert/zarr-chunk-advisor/**
+      - .github/workflows/zarr-chunk-advisor.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  model:
+    name: model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test convert/zarr-chunk-advisor/tests/*.test.mjs

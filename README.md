@@ -4,25 +4,30 @@ Tools for CARTA developers and site operators that are not part of a CARTA relea
 for CARTA, and measuring how CARTA performs.
 
 A tool belongs here when more than one person uses it and it does not belong to a single CARTA
-component. A tool lives in its own directory, with a README, its pinned dependencies and its tests.
+component. A tool lives in its own directory, with a README. A command-line tool also has its
+pinned dependencies and its tests.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
 | [convert/fits2zarr](convert/fits2zarr) | Converts a FITS image to an XRADIO image Zarr store |
+| [convert/zarr-chunk-advisor](convert/zarr-chunk-advisor) | Suggests a Zarr chunk and shard shape for a cube, as a page that runs in a browser |
 
-Each tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its pinned
-dependencies:
+Each command-line tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its
+pinned dependencies:
 
 ```bash
 uv run convert/fits2zarr/fits2zarr.py cube.fits
 ```
 
-Each tool has its own version, in `VERSION` in its script, and its own tags, such as
+Each command-line tool has its own version, in `VERSION` in its script, and its own tags, such as
 `fits2zarr-v1.0.0`. Its `CHANGELOG.md` lists its changes. To release a tool, raise `VERSION` and add
 a section to its changelog, commit, and tag that commit `<tool>-v<VERSION>`. CI fails a tag that does
 not match the script's `VERSION`.
+
+zarr-chunk-advisor is a single HTML page instead. Open it in a browser; it has no version or tags.
+Its tests run in Node.
 
 ## A workspace for coding agents
 

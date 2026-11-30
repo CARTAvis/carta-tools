@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<!--
+This file is part of the CARTA Image Viewer: https://github.com/CARTAvis/carta-tools
+Copyright 2026- Academia Sinica Institute of Astronomy and Astrophysics (ASIAA),
+Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zarr Chunk Advisor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#d5dbe0,#16191c);--card:light-dark(#fff,#1f2327);--ink:light-dark(#0b0c0d,#f2f4f5);
+--mute:light-dark(#56606a,#9aa4ad);--line:light-dark(#c3cbd2,#30363c);--red:#e8251a;--grid:light-dark(#e6eaee,#2a2f34);
+--pt:light-dark(#6b7782,#8a96a1);--ctl:light-dark(#7a8590,#6f7a84)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3.5vw,48px) max(4vw,16px);max-width:1840px;margin:0 auto}
+h1{font:700 clamp(28px,4vw,44px)/1.05 "Inter Tight",sans-serif;margin:0 0 6px;text-wrap:balance}
+h2{font:600 22px/1.2 "Inter Tight",sans-serif;margin:0 0 12px}
+.sub{color:var(--mute);margin:0 0 22px;max-width:70ch}
+.main{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:18px}
+.card{background:var(--card);border-radius:10px;padding:18px}
+.ctl label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+.ctl .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ctl .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ctl .row>div,.ctl .row2>div{display:flex;flex-direction:column;justify-content:flex-end}
+input,select{width:100%;font:16px Inter,sans-serif;padding:9px 10px;min-height:44px;border:1px solid var(--ctl);border-radius:7px;background:var(--bg);color:var(--ink)}
+select{appearance:none;padding-right:34px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%237a8590' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center/12px 8px}
+input[aria-invalid=true]{border:2px solid var(--red)}
+input:disabled,.ctl div:has(>input:disabled)>label{opacity:.45}
+.big.dim,.mid.dim{opacity:.45}
+.err{font-size:13px;color:var(--ink);margin:8px 0 0;border-left:3px solid var(--red);padding-left:8px}.err:empty{display:none}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.ctl .chk{display:flex;align-items:center;gap:10px;margin:14px 0 0;font-size:15px;color:var(--ink)}
+.chk input{flex:none;width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--red)}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+button{font:500 14px Inter,sans-serif;min-height:40px;padding:8px 12px;border-radius:7px;border:1px solid var(--ctl);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+.group{font-size:13px;color:var(--mute);margin:12px 0 0}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0 4px}
+.out{display:contents}.wide{grid-column:1/-1}
+.dial{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:24px;align-items:stretch}
+.dial>div:first-child{container-type:inline-size}.dial>div:last-child{display:flex;flex-direction:column}.dial .fig{flex:1}
+.k{font-size:13px;color:var(--mute)}
+.big{font:700 clamp(30px,5.4vw,64px)/1 "Inter Tight",sans-serif;font-size:clamp(30px,12cqi,64px);letter-spacing:-.01em;white-space:nowrap}
+.big small{display:block;font-size:20px;font-weight:600;color:var(--mute);margin-top:6px}
+.mid{font:600 22px/1.2 "Inter Tight",sans-serif;white-space:nowrap}
+.fits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+@media(max-width:900px){.fits{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.stat{border-left:3px solid var(--line);padding-left:10px}
+.stat.a{border-color:var(--ink)}.stat.b{border-color:var(--red)}
+.stat .v{font:600 20px/1.2 "Inter Tight",sans-serif;white-space:nowrap}
+.stat .d{font-size:13px;color:var(--mute)}
+.meter{height:8px;background:var(--grid);border-radius:4px;margin-top:6px;overflow:hidden}
+.meter{position:relative}.meter i{display:block;height:100%;background:currentColor}
+.meter b{position:absolute;top:0;bottom:0;background:currentColor;opacity:.28}
+.fig{position:relative;min-height:400px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{font:12px Inter,sans-serif;fill:var(--mute)}
+.hint{font-size:13px;color:var(--mute);margin:8px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 0;padding:0;list-style:none;font-size:13px;color:var(--mute)}
+.legend li{display:flex;align-items:center;gap:6px}.legend svg{width:22px;height:14px;flex:none}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-weight:500;color:var(--mute);text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:bottom}
+td{padding:8px 10px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--grid)}
+tr.sel td{font-weight:600}tr.sel td:first-child{box-shadow:inset 3px 0 var(--red)}
+.pickb,.pickb[aria-pressed=true]{min-height:0;padding:0;border:0;border-radius:2px;background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums;text-align:left;cursor:pointer}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+pre{margin:0;background:var(--bg);border-radius:7px;padding:12px;font:13px/1.5 "JetBrains Mono",monospace;max-height:420px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+.notes{margin:12px 0 0;padding-left:18px;color:var(--mute);font-size:14px}
+@media(max-width:980px){.main{grid-template-columns:minmax(0,1fr)}.codes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1200px){.dial{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.fig{min-height:320px}.dial{grid-template-columns:minmax(0,1fr)}table{font-size:13px}.hide-s{display:none}}
+@media(prefers-reduced-motion:no-preference){.meter i{transition:width .35s ease}}
+</style>
+</head>
+<body>
+<div class="band">
+  <h1>Zarr v3 chunk &amp; shard advisor</h1>
+  <p class="sub">This page suggests a chunk shape for one copy of a 3D cube. It weighs two reads: a full xy plane, and the spectrum (z-profile) of a small xy region. Each read costs a latency per chunk plus the bytes read divided by the decode rate. Click a row of the table to inspect another candidate.</p>
+
+  <div class="main">
+    <form class="card ctl" id="f" autocomplete="off">
+      <h2>Cube &amp; workload</h2>
+      <div class="row">
+        <div><label for="nx">x (px)</label><input id="nx" type="number" min="1" value="2048"></div>
+        <div><label for="ny">y (px)</label><input id="ny" type="number" min="1" value="2048"></div>
+        <div><label for="nz">z (channels)</label><input id="nz" type="number" min="1" value="80000"></div>
+      </div>
+      <div class="row2">
+        <div><label for="dtype">Data type</label>
+          <select id="dtype"><option value="1">uint8</option><option value="2">int16</option><option value="2.f">float16</option><option value="4" selected>float32</option><option value="4.i">int32</option><option value="8">float64</option></select></div>
+        <div><label for="region">Region side (px)</label><input id="region" type="number" min="1" value="1"></div>
+      </div>
+      <div class="row2">
+        <div><label for="wxy">Weight: plane</label><input id="wxy" type="number" min="0" step="0.5" value="1"></div>
+        <div><label for="wz">Weight: spectrum</label><input id="wz" type="number" min="0" step="0.5" value="1"></div>
+      </div>
+      <label class="chk"><input id="minimax" type="checkbox"> Minimise the slower read (ignores the weights)</label>
+      <label class="chk"><input id="square" type="checkbox"> Square xy chunk (x = y)</label>
+      <hr>
+      <h2 style="margin-top:12px">Storage model</h2>
+      <div class="group">Typical (rough guesses)</div>
+      <div class="presets">
+        <button type="button" data-p="nvme">Local NVMe</button>
+        <button type="button" data-p="nfs">Lustre / NFS</button>
+        <button type="button" data-p="s3">Object store</button>
+      </div>
+      <div class="group" title="Fitted to the cold plane reads in carta-zarr docs/measurements/chunk-size.md">Measured (one user, cold reads)</div>
+      <div class="presets">
+        <button type="button" data-p="m_ssd" title="Apple M4 Pro, internal SSD, 4 I/O threads, 12 decode threads">Mac mini SSD</button>
+        <button type="button" data-p="m_nvme" title="Intel i7-14700F, local NVMe, 4 I/O threads, 28 decode threads">NVMe workstation</button>
+        <button type="button" data-p="m_lustre" title="Lustre 2.15, 8 stripes of 4 MiB, 2 × Xeon Gold 6134, 8 I/O threads, 16 decode threads">Lustre</button>
+      </div>
+      <p class="hint">A preset sets the latency, the decode rate, the I/O threads, the spectrum factor and the two FITS fields.</p>
+      <div class="row">
+        <div><label for="lat">Latency per chunk (ms)</label><input id="lat" type="number" min="0" step="0.1" value="1"></div>
+        <div><label for="bw" title="Uncompressed MiB a second that reading and decompressing yield, across all decode threads; usually set by the CPU, not the disk. Measure it again after changing the number of decode threads.">Decode MiB/s</label><input id="bw" type="number" min="1" value="1000"></div>
+        <div><label for="threads">I/O threads</label><input id="threads" type="number" min="1" value="8"></div>
+      </div>
+      <div class="row2">
+        <div><label for="sf" title="How many times slower a spectrum decodes than the model's decode rate says. Fitted to carta-zarr's chunk-size measurements: 1.2 to 2 on the measured machines.">Spectrum factor</label><input id="sf" type="number" min="0" step="0.05" value="1.5"></div>
+      </div>
+      <p class="hint">The latency and the decode rate decide the answer. Measure them on your storage, or pick the closest measured preset. The spectrum factor corrects spectrum reads, which run slower than planes for the same bytes.</p>
+      <div class="row">
+        <div><label for="cmin">Chunk min MiB</label><input id="cmin" type="number" min="0" step="0.25" value="1"></div>
+        <div><label for="cmax">Chunk max MiB</label><input id="cmax" type="number" min="0" step="1" value="8"></div>
+        <div><label for="starget">Shard max MiB</label><input id="starget" type="number" min="1" value="1024"></div>
+      </div>
+      <div class="row2">
+        <div><label for="fseek">FITS seek ms</label><input id="fseek" type="number" min="0" step="0.05" value="0.1"></div>
+        <div><label for="fblock">FITS min I/O KiB</label><input id="fblock" type="number" min="0.5" step="0.5" value="4"></div>
+      </div>
+      <button type="button" id="copyLink" aria-live="polite" style="margin-top:16px">Copy a link to these settings</button>
+      <p class="err" id="inputErr" role="status"></p>
+    </form>
+
+    <div class="out">
+      <p class="sr" id="liveMsg" aria-live="polite"></p>
+      <div class="card dial" id="resultCard">
+        <div>
+          <div class="k" id="pickLabel">Recommended chunk (x × y × z)</div>
+          <div class="big" id="chunk">–</div>
+          <p class="err" id="chunkNote" role="status"></p>
+          <div class="k" style="margin-top:14px">Shard (x × y × z)</div>
+          <div class="mid" id="shard">–</div>
+          <div class="k" id="shardInfo"></div>
+          <div class="k" style="margin-bottom:16px">A shard is one file that holds many chunks.</div>
+          <div class="stats">
+            <div class="stat a"><div class="k">xy plane read</div><div class="v" id="tp">–</div><div class="d" id="dp"></div><div class="meter" style="color:var(--ink)"><i id="mp"></i></div></div>
+            <div class="stat b"><div class="k">spectrum read (average)</div><div class="v" id="ts">–</div><div class="d" id="ds"></div><div class="meter" style="color:var(--red)"><b id="msr"></b><i id="ms"></i></div><div class="d" id="rs" style="margin-top:6px"></div></div>
+          </div>
+          <div class="k" id="totals" style="margin-top:14px"></div>
+        </div>
+        <div>
+          <div class="fig" id="fig"><svg id="plot" role="img" aria-label="Plane read time versus spectrum read time for all candidates"></svg></div>
+          <ul class="legend" aria-label="Plot legend">
+            <li><svg viewBox="0 0 22 14" aria-hidden="true"><circle cx="11" cy="7" r="3" fill="var(--pt)"/></svg>candidate</li>
+            <li><svg viewBox="0 0 22 14" aria-hidden="true"><circle cx="11" cy="7" r="5" fill="var(--red)"/></svg>selected</li>
+            <li><svg viewBox="0 0 22 14" aria-hidden="true"><circle cx="11" cy="7" r="6" fill="none" stroke="var(--ink)" stroke-width="1.5"/></svg>recommended</li>
+            <li><svg viewBox="0 0 22 14" aria-hidden="true"><g stroke="var(--red)" stroke-width="2"><line x1="11" x2="11" y1="1" y2="13"/><line x1="7" x2="15" y1="1" y2="1"/><line x1="7" x2="15" y1="13" y2="13"/></g></svg>range over region positions</li>
+            <li><svg viewBox="0 0 22 14" aria-hidden="true"><rect x="6" y="2" width="10" height="10" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/></svg>FITS</li>
+            <li><svg viewBox="0 0 22 14" aria-hidden="true"><line x1="1" x2="21" y1="7" y2="7" stroke="var(--mute)" stroke-dasharray="4 3"/></svg>equal time</li>
+          </ul>
+          <p class="hint">Log–log, the same range on both axes. Lower left is faster. Ranking uses the average spectrum time.</p>
+        </div>
+      </div>
+
+      <div class="card wide" id="fitsCard">
+        <h2>Same cube as a FITS file</h2>
+        <div class="fits">
+          <div class="stat"><div class="k">Layout</div><div class="v" id="fl">–</div><div class="d" id="fld"></div></div>
+          <div class="stat a"><div class="k">xy plane read</div><div class="v" id="ftp">–</div><div class="d" id="fdp"></div></div>
+          <div class="stat b"><div class="k">spectrum read</div><div class="v" id="fts">–</div><div class="d" id="fds"></div></div>
+          <div class="stat"><div class="k">Selected Zarr vs FITS</div><div class="v" id="fvs">–</div><div class="d" id="fvsd"></div></div>
+        </div>
+        <p class="hint">FITS model: uncompressed, x fastest, then y, then z. A plane is one contiguous read. A spectrum is one small read per plane, or one per row of the region when rows sit further apart than the min I/O size. FITS reads at the decode rate with the I/O threads, with its own seek latency and no decompression. A single-threaded reader such as cfitsio issues spectrum reads one at a time, so it can be up to the thread count slower.</p>
+      </div>
+
+      <div class="card wide">
+        <h2>Top candidates</h2>
+        <p class="hint" id="tieNote"></p>
+        <div class="scroll"><table>
+          <thead><tr><th scope="col">#</th><th scope="col">Chunk x×y×z</th><th scope="col">Size</th><th scope="col">Plane chunks</th><th scope="col" class="hide-s">Plane bytes</th><th scope="col">Plane time</th><th scope="col">Spectrum chunks (min–max)</th><th scope="col" class="hide-s">Spectrum time (avg)</th><th scope="col">Spectrum time (min–max)</th><th scope="col" id="scoreHead">Score (s)</th></tr></thead>
+          <tbody id="tb"></tbody>
+        </table></div>
+        <p class="hint" id="analytic"></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="band" style="padding-top:0">
+  <div class="codes">
+    <div class="card"><div class="codehead"><h2 style="margin:0">zarr-python ≥ 3.0</h2><button type="button" data-copy="zc" aria-live="polite">Copy</button></div><pre><code id="zc"></code></pre></div>
+    <div class="card"><div class="codehead"><h2 style="margin:0">TensorStore spec</h2><button type="button" data-copy="tc" aria-live="polite">Copy</button></div><pre><code id="tc"></code></pre></div>
+  </div>
+  <ul class="notes" id="notes"></ul>
+</div>
+
+<script>
+{
+// model:begin. The cost model, without the page. tests/model.test.mjs runs this block in Node.
+// It reads the inputs from S, which the page declares after the block.
+const MiB=1048576,KiB=1024,GiB=1073741824,TiB=1099511627776;
+const dtypes={'1':'uint8','2':'int16','2.f':'float16','4':'float32','4.i':'int32','8':'float64'};
+
+function fmtB(b){return b>=TiB?(b/TiB).toFixed(2)+' TiB':b>=GiB?(b/GiB).toFixed(2)+' GiB':b>=MiB?(b/MiB).toFixed(2)+' MiB':b>=KiB?(b/KiB).toFixed(0)+' KiB':Math.round(b)+' B'}
+function amp(a){return a.toFixed(a<10?1:0)}
+function fmtT(t){return t<1?(t*1000).toFixed(t<0.01?1:0)+' ms':t<100?t.toFixed(2)+' s':t.toFixed(0)+' s'}
+function pow2(n){const o=[];for(let c=1;c<n;c*=2)o.push(c);o.push(n);return [...new Set(o)]}
+function exp1d(w,c,n){return Math.min((w+c-1)/c,Math.ceil(n/c))}
+// fewest / most chunk columns a w-wide window can touch along one axis
+function range1d(w,c,n){const nc=Math.ceil(n/c);if(w>=n)return [nc,nc];return [Math.min(Math.ceil(w/c),nc),Math.min(Math.ceil((w-1)/c)+1,nc)]}
+// share of start offsets at which a w-wide window touches the fewest chunk columns
+function hitMin1d(w,c,r){if(r[0]===r[1])return 1;return (Math.ceil(w/c)*c-w+1)/c}
+function cost(n,cb){return Math.ceil(n/S.threads)*S.lat/1e3+n*cb/(S.bw*MiB)}
+// A spectrum decodes slower than a plane for the same bytes: measured 1.2 to 2 times, more for larger
+// chunks. The cause is not known, so the factor is fitted, not derived.
+function costSpec(n,cb){return Math.ceil(n/S.threads)*S.lat/1e3+S.sf*n*cb/(S.bw*MiB)}
+
+function evaluate(cx,cy,cz){
+  const cb=cx*cy*cz*S.item,zc=Math.ceil(S.nz/cz);
+  const np=Math.ceil(S.nx/cx)*Math.ceil(S.ny/cy);
+  const ns=exp1d(S.region,cx,S.nx)*exp1d(S.region,cy,S.ny)*zc;
+  const rx=range1d(S.region,cx,S.nx),ry=range1d(S.region,cy,S.ny);
+  const nsMin=rx[0]*ry[0]*zc,nsMax=rx[1]*ry[1]*zc;
+  const tp=cost(np,cb),ts=costSpec(ns,cb);
+  return {c:[cx,cy,cz],cb,np,ns,tp,ts,bp:np*cb,bs:ns*cb,nsMin,nsMax,tsMin:costSpec(nsMin,cb),tsMax:costSpec(nsMax,cb),
+    pIn:hitMin1d(S.region,cx,rx)*hitMin1d(S.region,cy,ry),
+    score:S.minimax?Math.max(tp,ts):S.wxy*tp+S.wz*ts};
+}
+function fitsModel(){
+  const fi=S.dtype==='float16'?4:S.item, bitpix={uint8:8,int16:16,float16:-32,float32:-32,int32:32,float64:-64}[S.dtype];
+  const data=S.nx*S.ny*S.nz*fi, size=2880+Math.ceil(data/2880)*2880;
+  const io=(n,each)=>Math.ceil(n/S.threads)*S.fseek/1e3+n*each/(S.bw*MiB);
+  const pb=S.nx*S.ny*fi, tp=S.fseek/1e3+pb/(S.bw*MiB);
+  const w=Math.min(S.region,S.nx),h=Math.min(S.region,S.ny),row=w*fi,span=(h-1)*S.nx*fi+row;
+  // One read per row, unless a row's read already reaches the next row; then one read covers the region.
+  const rowEach=Math.ceil(row/S.fblock)*S.fblock;
+  const merged=h===1||rowEach>=S.nx*fi, per=merged?1:h, each=merged?Math.ceil(span/S.fblock)*S.fblock:rowEach;
+  if(merged&&each>=pb){
+    // Each read reaches the next plane, so the z-profile reads the cube in order.
+    const bs=S.nz*pb;
+    return {fi,bitpix,size,pb,tp,n:1,per:1,each:bs,bs,ts:S.fseek/1e3+bs/(S.bw*MiB),seq:true};
+  }
+  const n=S.nz*per;
+  return {fi,bitpix,size,pb,tp,n,per,each,bs:n*each,ts:io(n,each)};
+}
+function chooseShard(ch){
+  const d=[S.nx,S.ny,S.nz],sh=[...ch];
+  for(;;){
+    let best=null;
+    for(let i=0;i<3;i++){
+      const cap=Math.ceil(d[i]/ch[i])*ch[i],nw=Math.min(sh[i]*2,cap);
+      if(nw===sh[i])continue;
+      const t=[...sh];t[i]=nw;
+      if(t[0]*t[1]*t[2]*S.item>S.starget)continue;
+      const fr=sh[i]/d[i];
+      if(!best||fr<best[0])best=[fr,t];
+    }
+    if(!best)return sh;
+    sh.splice(0,3,...best[1]);
+  }
+}
+// Turns the raw form values (strings, and booleans for the check boxes) into the inputs of the model.
+function parseInputs(raw){
+  // A value that is not a finite number counts as empty.
+  const v=id=>{const x=parseFloat(raw[id]);return Number.isFinite(x)?x:NaN};
+  // A size field keeps its default when it is empty; cmin may be 0, the others must be positive.
+  const size=(id,def,min0)=>{const x=v(id);return (Number.isFinite(x)&&(min0?x>=0:x>0)?x:def)*MiB};
+  const dt=Object.hasOwn(dtypes,raw.dtype)?raw.dtype:'4';
+  const S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
+     region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:!!raw.minimax,square:!!raw.square,
+     lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),sf:v('sf')>0?v('sf'):1.5,
+     cmin:size('cmin',1,true),cmax:size('cmax',8,false),starget:size('starget',1024,false),
+     fseek:Math.max(0,v('fseek')||0),fblock:Math.max(512,(v('fblock')||4)*KiB)};
+  if(S.wxy+S.wz===0)S.wxy=S.wz=1;
+  return S;
+}
+// Returns every candidate chunk for S, best score first.
+function candidates(){
+  const out=[],ar=S.nx/S.ny;
+  // square mode: one shared xy size, a power of two or the shorter axis, so no chunk is longer than either axis
+  const pairs=S.square
+    ?pow2(Math.min(S.nx,S.ny)).map(c=>[c,c])
+    :pow2(S.nx).flatMap(cx=>pow2(S.ny).map(cy=>[cx,cy]));
+  for(const [cx,cy] of pairs){
+    const r=(cx/cy)/ar; if(!S.square&&(r<0.25||r>4))continue;
+    for(const cz of pow2(S.nz)){const cb=cx*cy*cz*S.item;if(cb>=S.cmin&&cb<=S.cmax)out.push(evaluate(cx,cy,cz))}
+  }
+  if(!out.length&&S.cmin<=S.cmax&&S.nx*S.ny*S.nz*S.item<S.cmin)out.push(evaluate(S.nx,S.ny,S.nz));
+  // On a tie, prefer the squarer xy chunk, then the wider x, so the pick does not depend on loop order.
+  const skew=r=>Math.abs(Math.log2(r.c[0]/r.c[1]));
+  return out.sort((a,b)=>a.score-b.score||skew(a)-skew(b)||b.c[0]-a.c[0]);
+}
+// The form fields, in the order a link lists them.
+const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','sf','cmin','cmax','starget','fseek','fblock'];
+const flags=['minimax','square'];
+// Reads form values from a query string such as "?lat=0.63&bw=2300&threads=4". It ignores names it
+// does not know. A data type may be given by name ("float64") or by its form value ("8").
+function fromQuery(search){
+  const q=new URLSearchParams(search),raw={};
+  for(const id of ids){
+    if(!q.has(id))continue;
+    const v=q.get(id);
+    if(flags.includes(id))raw[id]=['1','true','on','yes'].includes(v.toLowerCase());
+    else if(id==='dtype')raw[id]=Object.hasOwn(dtypes,v)?v:Object.keys(dtypes).find(k=>dtypes[k]===v);
+    else raw[id]=v;
+    if(raw[id]===undefined)delete raw[id];
+  }
+  return raw;
+}
+// Writes form values as a query string that fromQuery() reads back. A data type is written by name.
+function toQuery(raw){
+  const q=new URLSearchParams();
+  for(const id of ids)if(id in raw)q.set(id,flags.includes(id)?(raw[id]?'1':'0'):id==='dtype'?dtypes[raw[id]]??raw[id]:raw[id]);
+  return '?'+q.toString();
+}
+// model:end
+
+const $=id=>document.getElementById(id);
+// The measured presets are fitted to cold plane reads of Blosc zstd 5 float32 cubes in
+// carta-zarr's docs/measurements/chunk-size.md. They fit planes to within 4 to 8%.
+const presets={nvme:{lat:1,bw:1000,threads:8,sf:1.5,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,sf:1.5,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,sf:1.5,fseek:20,fblock:64},
+  m_ssd:{lat:0.03,bw:9100,threads:4,sf:1.37,fseek:0.1,fblock:4},m_nvme:{lat:0.63,bw:2300,threads:4,sf:1.22,fseek:0.1,fblock:4},m_lustre:{lat:3.2,bw:3500,threads:8,sf:1.95,fseek:2,fblock:64}};
+let S={},results=[],selIdx=0,badInputs=0;
+const isChk=i=>$(i).type==='checkbox';
+function read(){S=parseInputs(formValues())}
+function save(){try{const o={};ids.forEach(i=>o[i]=isChk(i)?$(i).checked:$(i).value);localStorage.setItem('zca',JSON.stringify(o))}catch(e){}}
+// Fills the form from the last visit, then from the link, so a value in the link wins.
+function load(){
+  const fill=o=>ids.forEach(i=>{if(o[i]!==undefined){if(isChk(i))$(i).checked=o[i];else $(i).value=o[i]}});
+  try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o)fill(o)}catch(e){}
+  fill(fromQuery(location.search));
+}
+const formValues=()=>Object.fromEntries(ids.map(i=>[i,isChk(i)?$(i).checked:$(i).value]));
+
+// Each field's rule. parseInputs() uses a fallback value for a value that breaks it, and the form marks the field.
+const rules={nx:['int',1],ny:['int',1],nz:['int',1],region:['int',1],threads:['int',1],wxy:['num',0],wz:['num',0],
+  lat:['num',0],bw:['pos'],sf:['pos'],cmin:['num',0],cmax:['pos'],starget:['pos'],fseek:['num',0],fblock:['num',0.5]};
+const ruleText={int:m=>`a whole number of at least ${m}`,num:m=>`a number of at least ${m}`,pos:()=>'a number above 0'};
+// The value the model uses for a field, in the field's own unit.
+const inUse=id=>id==='cmin'||id==='cmax'||id==='starget'?S[id]/MiB:id==='fblock'?S[id]/KiB:S[id];
+// Marks each field that breaks its rule, says what it needs and which value the page uses instead,
+// and moves the message under the row of the first bad field. Call it after read().
+function validate(){
+  const bad=[],skip=$('minimax').checked?['wxy','wz']:[];
+  for(const [id,[kind,min]] of Object.entries(rules)){
+    const el=$(id),x=Number(el.value);
+    const ok=skip.includes(id)||el.value.trim()!==''&&Number.isFinite(x)&&(kind==='pos'?x>0:x>=min)&&(kind!=='int'||Number.isInteger(x));
+    el.setAttribute('aria-invalid',String(!ok));
+    if(!ok)bad.push([el,`${el.labels[0].textContent} needs ${ruleText[kind](min)}. The page uses ${+inUse(id).toPrecision(6)} until then.`]);
+  }
+  if(!bad.length&&S.cmin>S.cmax){
+    ['cmin','cmax'].forEach(id=>$(id).setAttribute('aria-invalid','true'));
+    bad.push([$('cmin'),'Chunk min MiB is larger than chunk max MiB.']);
+  }
+  const msg=$('inputErr');
+  msg.textContent=bad.map(b=>b[1]).join(' ');
+  if(bad.length)(bad[0][0].closest('.row,.row2')??bad[0][0]).after(msg);else $('f').append(msg);
+  return bad.filter(b=>b[1].includes('until then')).length;
+}
+// A preset button shows as pressed while every field it sets still holds its value.
+function markPresets(){
+  document.querySelectorAll('[data-p]').forEach(b=>{const p=presets[b.dataset.p];
+    b.setAttribute('aria-pressed',String(Object.keys(p).every(k=>Number($(k).value)===p[k])))});
+}
+function compute(){
+  $('wxy').disabled=$('wz').disabled=$('minimax').checked;
+  markPresets();
+  read();badInputs=validate();results=candidates();
+  selIdx=0;render();save();
+}
+function render(){
+  const tb=$('tb');
+  const empty=!results.length;
+  document.querySelectorAll('[data-copy]').forEach(b=>b.disabled=empty);
+  $('fitsCard').style.opacity=empty?'.5':'';
+  $('chunkNote').textContent=badInputs?'Some inputs are not valid, so this result uses other values. See the form.':'';
+  $('chunk').classList.toggle('dim',!!badInputs);$('shard').classList.toggle('dim',!!badInputs);
+  if(empty){
+    $('chunk').textContent='No fit';$('shard').textContent='–';
+    ['shardInfo','tp','ts','dp','ds','rs','totals','zc','tc','fld','fdp','fds','fvsd','analytic'].forEach(i=>$(i).textContent='');
+    ['fl','ftp','fts','fvs'].forEach(i=>$(i).textContent='–');
+    $('pickLabel').textContent='Recommended chunk (x × y × z)';['mp','ms','msr'].forEach(i=>$(i).style.width='0');
+    $('chunkNote').textContent=S.cmin>S.cmax
+      ?'Chunk min MiB is larger than chunk max MiB. Make the minimum smaller.'
+      :`No chunk shape is between ${fmtB(S.cmin)} and ${fmtB(S.cmax)}. Widen the chunk size window.`;
+    tb.innerHTML='';$('tieNote').textContent='';$('notes').innerHTML='';drawPlot();return;
+  }
+  const r=results[selIdx],[cx,cy,cz]=r.c,sh=chooseShard(r.c),[sx,sy,sz]=sh;
+  $('pickLabel').textContent=selIdx===0?'Recommended chunk (x × y × z)':`Candidate #${selIdx+1} chunk (x × y × z)`;
+  $('chunk').innerHTML=`${cx}×${cy}×${cz}<small>${fmtB(r.cb)}</small>`;
+  $('shard').textContent=`${sx}×${sy}×${sz}`;
+  const perShard=(sx/cx)*(sy/cy)*(sz/cz);
+  $('shardInfo').textContent=`${fmtB(sx*sy*sz*S.item)} · ${perShard.toLocaleString()} chunks per shard`;
+  const useful=Math.min(S.region,S.nx)*Math.min(S.region,S.ny)*S.nz*S.item, plane=S.nx*S.ny*S.item;
+  $('tp').textContent=fmtT(r.tp);$('ts').textContent=fmtT(r.ts);
+  $('dp').textContent=`${r.np.toLocaleString()} chunks · ${fmtB(r.bp)} · reads ${amp(r.bp/plane)}× the bytes needed`;
+  $('ds').textContent=`avg ${(+r.ns.toFixed(1)).toLocaleString()} chunks · ${fmtB(r.bs)} · reads ${amp(r.bs/useful)}× the bytes needed for ${Math.min(S.region,S.nx)}×${Math.min(S.region,S.ny)} px`;
+  $('rs').textContent=r.nsMin===r.nsMax
+    ?`The same for every region position: ${r.nsMin.toLocaleString()} chunks`
+    :`Depends on where the region sits on the chunk grid: ${r.nsMin.toLocaleString()}–${r.nsMax.toLocaleString()} chunks · ${fmtT(r.tsMin)}–${fmtT(r.tsMax)} · ${(r.pIn*100).toFixed(0)}% of positions need the fewest`;
+  const mx=Math.max(r.tp,r.tsMax)||1;$('mp').style.width=(r.tp/mx*100)+'%';$('ms').style.width=(r.ts/mx*100)+'%';
+  $('msr').style.left=(r.tsMin/mx*100)+'%';$('msr').style.width=((r.tsMax-r.tsMin)/mx*100)+'%';
+  const total=S.nx*S.ny*S.nz*S.item;
+  const nCh=Math.ceil(S.nx/cx)*Math.ceil(S.ny/cy)*Math.ceil(S.nz/cz),nSh=Math.ceil(S.nx/sx)*Math.ceil(S.ny/sy)*Math.ceil(S.nz/sz);
+  $('totals').textContent=`Cube ${fmtB(total)} · ${nCh.toLocaleString()} chunks in ${nSh.toLocaleString()} shard files`;
+  $('scoreHead').textContent=S.minimax?'Slower read (s)':'Score (s)';
+
+  const rng=(a,b,f)=>a===b?f(a):`${f(a)}–${f(b)}`;
+  tb.innerHTML=results.slice(0,12).map((q,i)=>`<tr data-i="${i}" class="${i===selIdx?'sel':''}"><td>${i+1}</td><td><button type="button" class="pickb" data-i="${i}" aria-pressed="${i===selIdx}">${q.c.join('×')}</button></td><td>${fmtB(q.cb)}</td><td>${q.np.toLocaleString()}</td><td class="hide-s">${fmtB(q.bp)}</td><td>${fmtT(q.tp)}</td><td>${rng(q.nsMin,q.nsMax,v=>v.toLocaleString())}</td><td class="hide-s">${fmtT(q.ts)}</td><td>${rng(q.tsMin,q.tsMax,fmtT)}</td><td>${q.score.toFixed(3)}</td></tr>`).join('');
+
+  // Candidates tie when their scores are equal up to rounding; the sort lists the squarest first.
+  const ties=results.filter(q=>Math.abs(q.score-results[0].score)<=1e-12*results[0].score).length;
+  $('tieNote').textContent=ties>1?`${ties} candidates tie for the best score; the squarest xy chunk is listed first.`:'';
+  const V=1*MiB/S.item,cxy=Math.sqrt(V*S.nx*S.ny/S.nz*((S.wxy||1e-9)/(S.wz||1e-9))),ax=S.square?Math.sqrt(cxy):Math.sqrt(cxy*S.nx/S.ny);
+  // The estimate balances weighted plane and spectrum time, so it means nothing for minimax or a zero weight.
+  const clamp=(x,n)=>Math.min(Math.max(x,1),n),ex=clamp(ax,S.nx),ey=clamp(cxy/ax,S.ny),ez=clamp(V/(ex*ey),S.nz);
+  const est=!S.minimax&&S.wxy>0&&S.wz>0?`Analytic balanced estimate at 1 MiB: cx ≈ ${ex.toFixed(0)}, cy ≈ ${ey.toFixed(0)}, cz ≈ ${ez.toFixed(0)}. `:'';
+  $('analytic').textContent=`${est}${results.length} candidates scored.`;
+
+  const shape=[S.nz,S.ny,S.nx];
+  $('zc').textContent=`import zarr
+from zarr.codecs import BloscCodec
+
+arr = zarr.create_array(
+    store="cube.zarr",
+    shape=(${shape.join(', ')}),
+    dtype="${S.dtype}",
+    shards=(${sz}, ${sy}, ${sx}),
+    chunks=(${cz}, ${cy}, ${cx}),
+    compressors=BloscCodec(cname="zstd", clevel=3, shuffle="bitshuffle"),
+    dimension_names=("z", "y", "x"),
+)`;
+  const spec={driver:'zarr3',kvstore:{driver:'file',path:'cube.zarr'},metadata:{shape,data_type:S.dtype,
+    chunk_grid:{name:'regular',configuration:{chunk_shape:[sz,sy,sx]}},
+    codecs:[{name:'sharding_indexed',configuration:{chunk_shape:[cz,cy,cx],
+      codecs:[{name:'bytes',configuration:{endian:'little'}},{name:'blosc',configuration:{cname:'zstd',clevel:3,shuffle:'bitshuffle'}}],
+      index_codecs:[{name:'bytes',configuration:{endian:'little'}},{name:'crc32c'}],index_location:'end'}}],
+    dimension_names:['z','y','x']},create:true};
+  $('tc').textContent=JSON.stringify(spec,null,2);
+
+  const notes=[];
+  [[S.nx,cx,sx,'x'],[S.ny,cy,sy,'y'],[S.nz,cz,sz,'z']].forEach(([d,c,s,n])=>{
+    if(d%c)notes.push(`${n} = ${d} is not a multiple of the chunk (${c}); the last chunk is partial.`);
+    else if(d%s)notes.push(`${n} = ${d} is not a multiple of the shard (${s}); the last shard is partly empty — harmless.`);
+  });
+  notes.push(`Write in whole-shard blocks (${sz} planes × ${sy}×${sx} px) to avoid rewriting shards.`);
+  $('notes').innerHTML=notes.map(n=>`<li>${n}</li>`).join('');
+  const F=fitsModel();S.F=F;
+  $('fl').textContent=`BITPIX = ${F.bitpix}`;
+  $('fld').textContent=`NAXIS1..3 = ${S.nx}, ${S.ny}, ${S.nz} · ${fmtB(F.size)} uncompressed`+(S.dtype==='float16'?' · no float16 in FITS, sized as float32':'');
+  $('ftp').textContent=fmtT(F.tp);
+  $('fdp').textContent=`1 contiguous read · ${fmtB(F.pb)}`;
+  $('fts').textContent=fmtT(F.ts);
+  $('fds').textContent=F.seq?`1 sequential read of the whole cube · ${fmtB(F.bs)}`:`${F.n.toLocaleString()} reads (${F.per} per plane) of ${fmtB(F.each)} · ${fmtB(F.bs)} total`;
+  const x=(a,b)=>a>b*1.05?`${amp(a/b)}× slower`:b>a*1.05?`${amp(b/a)}× faster`:'about the same';
+  $('fvs').textContent=`plane ${x(r.tp,F.tp)}`;
+  $('fvsd').textContent=`spectrum ${x(r.ts,F.ts)} (average placement); Zarr may also be smaller on disk once compressed`;
+  drawPlot();
+}
+
+const svg=$('plot');
+function drawPlot(){
+  const W=svg.clientWidth,H=svg.clientHeight;
+  if(!W||!H||!results.length){svg.innerHTML='';return}
+  const m={l:W<420?40:56,r:28,t:12,b:38};
+  const s0=results[selIdx];
+  const F=S.F,xs=results.map(r=>r.tp).concat(F?[F.tp]:[]),ys=results.map(r=>r.ts).concat([s0.tsMin,s0.tsMax],F?[F.ts]:[]);
+  // one shared log range for both axes, so equal distances mean equal time on x and y
+  const all=xs.concat(ys).filter(v=>v>0&&Number.isFinite(v));
+  if(!all.length){svg.innerHTML='';return}
+  const l0=Math.floor(Math.log10(Math.min(...all))),l1=Math.max(Math.ceil(Math.log10(Math.max(...all))),l0+1);
+  // A time of 0 sits on the axis minimum instead of at minus infinity.
+  const lg=v=>Math.log10(Math.max(v,10**l0));
+  const X=v=>m.l+(lg(v)-l0)/(l1-l0)*(W-m.l-m.r);
+  const Y=v=>H-m.b-(lg(v)-l0)/(l1-l0)*(H-m.t-m.b);
+  let g='';
+  const lab=e=>{const t=10**e;return t<1?+(t*1000).toPrecision(3)+' ms':t+' s'};
+  for(let e=l0;e<=l1;e++){const x=X(10**e),y=Y(10**e);
+    g+=`<line x1="${x}" x2="${x}" y1="${m.t}" y2="${H-m.b}" stroke="var(--grid)"/><text x="${x}" y="${H-m.b+16}" text-anchor="middle">${lab(e)}</text>`;
+    g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${m.l-6}" y="${y+4}" text-anchor="end">${lab(e)}</text>`}
+  g+=`<line x1="${X(10**l0)}" y1="${Y(10**l0)}" x2="${X(10**l1)}" y2="${Y(10**l1)}" stroke="var(--mute)" stroke-dasharray="5 5" opacity=".7"/>`;
+  g+=`<text x="${X(10**l1)-6}" y="${Y(10**l1)+16}" text-anchor="end">equal time</text>`;
+  g+=`<text x="${(m.l+W-m.r)/2}" y="${H-4}" text-anchor="middle">xy plane read time →</text>`;
+  g+=`<text transform="translate(12 ${(m.t+H-m.b)/2}) rotate(-90)" text-anchor="middle">spectrum read time →</text>`;
+  g+=results.map((r,i)=>i===selIdx||i===0?'':`<circle cx="${X(r.tp).toFixed(1)}" cy="${Y(r.ts).toFixed(1)}" r="3" fill="var(--pt)"/>`).join('');
+  if(F){const fx=X(F.tp),fy=Y(F.ts),left=fx>W-80;
+    g+=`<rect x="${fx-6}" y="${fy-6}" width="12" height="12" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/><text x="${left?fx-12:fx+12}" y="${fy+4}" text-anchor="${left?'end':'start'}" style="fill:var(--ink);font-weight:600">FITS</text>`;}
+  const b=results[0],s=results[selIdx];
+  g+=`<circle cx="${X(b.tp)}" cy="${Y(b.ts)}" r="9" fill="none" stroke="var(--ink)" stroke-width="1.5"/>`;
+  if(s.tsMax>s.tsMin){const x=X(s.tp),y0=Y(s.tsMin),y1=Y(s.tsMax);
+    g+=`<g stroke="var(--red)" stroke-width="2"><line x1="${x}" x2="${x}" y1="${y0}" y2="${y1}"/><line x1="${x-6}" x2="${x+6}" y1="${y0}" y2="${y0}"/><line x1="${x-6}" x2="${x+6}" y1="${y1}" y2="${y1}"/></g>`;}
+  g+=`<circle cx="${X(s.tp)}" cy="${Y(s.ts)}" r="5.5" fill="var(--red)" stroke="var(--card)" stroke-width="1.5"/>`;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g;
+}
+const ro=new ResizeObserver(drawPlot);ro.observe(svg);
+
+$('f').addEventListener('input',compute);
+$('f').addEventListener('submit',e=>e.preventDefault());
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{const p=presets[b.dataset.p];for(const k in p)$(k).value=p[k];compute()}));
+// A click anywhere on a row picks it; the button in its first cell gives keyboards the same.
+// render() rebuilds the table, so put the focus back on the chosen button. The live message announces the pick.
+const pick=e=>{
+  const tr=e.target.closest('tr[data-i]');if(!tr)return;
+  selIdx=+tr.dataset.i;render();
+  $('tb').querySelector(`button[data-i="${selIdx}"]`)?.focus({preventScroll:true});
+  const r=results[selIdx];$('liveMsg').textContent=`Showing candidate ${selIdx+1}: chunk ${r.c.join(' by ')}, ${fmtB(r.cb)}.`;
+};
+$('tb').addEventListener('click',pick);
+document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
+  const el=$(b.dataset.copy);
+  try{await navigator.clipboard.writeText(el.textContent);b.textContent='Copied'}
+  catch(e){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected — press Ctrl/⌘+C'}
+  setTimeout(()=>b.textContent='Copy',1800);
+}));
+$('copyLink').addEventListener('click',async()=>{
+  const b=$('copyLink'),url=location.href.split(/[?#]/)[0]+toQuery(formValues());
+  try{await navigator.clipboard.writeText(url);b.textContent='Link copied'}
+  catch(e){window.prompt('Copy this link:',url)}
+  setTimeout(()=>b.textContent='Copy a link to these settings',1800);
+});
+load();compute();
+}
+</script>
+</body>
+</html>
