@@ -1,0 +1,37 @@
+# This file is part of the CARTA Image Viewer: https://github.com/CARTAvis/carta-tools
+# Copyright 2026- Academia Sinica Institute of Astronomy and Astrophysics (ASIAA),
+# Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Tests agent-workspace's setup script and the paths its docs name. Runs only when the folder or this
+# workflow changes.
+name: agent-workspace
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - agent-workspace/**
+      - .github/workflows/agent-workspace.yml
+  pull_request:
+    paths:
+      - agent-workspace/**
+      - .github/workflows/agent-workspace.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck agent-workspace/setup.sh agent-workspace/tests/run.sh
+      - run: agent-workspace/tests/run.sh

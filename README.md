@@ -1,7 +1,7 @@
 # carta-tools
 
 Tools for CARTA developers and site operators that are not part of a CARTA release: converting images
-for CARTA, and measuring how CARTA performs.
+for CARTA, measuring how CARTA performs, and setting up coding agents to work on CARTA.
 
 A tool belongs here when more than one person uses it and it does not belong to a single CARTA
 component. A tool lives in its own directory, with a README. A command-line tool also has its
@@ -13,6 +13,7 @@ pinned dependencies and its tests.
 |---|---|
 | [convert/fits2zarr](convert/fits2zarr) | Converts a FITS image to an XRADIO image Zarr store |
 | [convert/zarr-chunk-advisor](convert/zarr-chunk-advisor) | Suggests a Zarr chunk and shard shape for a cube, as a page that runs in a browser |
+| [agent-workspace](agent-workspace) | Docs that introduce CARTA to a coding agent, and a script that sets up a workspace for them |
 
 Each command-line tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its
 pinned dependencies:
@@ -27,7 +28,7 @@ a section to its changelog, commit, and tag that commit `<tool>-v<VERSION>`. CI 
 not match the script's `VERSION`.
 
 zarr-chunk-advisor is a single HTML page instead. Open it in a browser; it has no version or tags.
-Its tests run in Node.
+Its tests run in Node. agent-workspace is a set of docs and a setup script, with no version either.
 
 ## CARTA repositories
 
