@@ -11,7 +11,8 @@
   and pass its prefix to CMake. The branch's `CMakeLists.txt` names the version it needs.
 - Fetch the submodules with `git submodule update --init`, not `--recursive`.
 - On macOS, `brew install` of another tool, such as fits2idia, can upgrade a library that the
-  backend links to, such as HDF5. Rebuild the backend afterwards.
+  backend links to, such as HDF5. `carta-tools/agent-workspace/guides/local-stack.md` says what to
+  rebuild then.
 - The default build type is RelWithDebInfo, and CI builds Debug. Measure performance on a Release
   build.
 
@@ -27,9 +28,10 @@
 
 ## Code
 
-- `CODESTYLE.md` gives the formatting and naming rules. CI checks them with
-  `./scripts/style.py --clang-format clang-format-14 all check`. `./scripts/style.py ... all fix`
-  fixes them.
+- `CODESTYLE.md` gives the formatting and naming rules. CI checks the formatting with
+  `./scripts/style.py --clang-format clang-format-14 all check`, and `all fix` fixes it. `all` covers
+  the licence header, clang-format, the final newline and the header guards. It does not check the
+  names: follow the naming rules by hand.
 - `src/Util/Json.cc` checks a saved workspace and the preferences against the `schemas` submodule,
   so `schemas` must declare every field that the frontend saves.
 

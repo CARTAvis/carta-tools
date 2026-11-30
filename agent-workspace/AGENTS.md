@@ -18,7 +18,7 @@ submodules and branches.
 | carta-frontend | The web client |
 | carta-backend | The image server |
 | carta-protobuf | The ICD messages, a submodule of carta-frontend, carta-backend and ICD-RxJS |
-| schemas | The JSON schemas of workspaces, layouts and preferences, a submodule of carta-frontend and carta-backend. Both check a saved workspace against it |
+| schemas | The JSON schemas of workspaces, layouts and preferences, a submodule of carta-frontend, carta-backend and carta-controller. Each checks a saved workspace against it |
 | ICD-RxJS | Behaviour and performance tests of the backend, through ICD messages |
 | carta_e2e_lite | Playwright tests of the frontend with a real backend. From `loveluthien/carta_e2e_lite` until it moves to CARTAvis |
 | carta_robot_test | Older Robot Framework browser tests: a catalogue of user behaviours |
@@ -59,8 +59,8 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   link it: a branch that changes it would change the other worktree too.
 - A worktree separates files, not ports. Give each backend its own port, and check which build
   answers on a port before trusting a test result.
-- Never commit to a repository's default branch. Work on a branch from it: `dev` in carta-frontend,
-  carta-backend, carta-python and ICD-RxJS.
+- Never commit to a repository's default branch. Work on a branch from it. In most CARTA
+  repositories the default branch is `dev`.
 - Write code, commits, issues and pull requests in English.
 - A new feature or a bug fix comes with tests that show it works: unit tests, an ICD-RxJS test
   when the backend answers a message differently, and a carta_e2e_lite test when a user can see it.

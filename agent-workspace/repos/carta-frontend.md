@@ -18,12 +18,11 @@
 
 ## Test and lint
 
-- `npm test` runs the unit tests, with the runner that `package.json` names.
 - Lint with `npm run check-eslint` and `npm run checkformat`. There is no `npm run lint`.
-- The husky hooks need installed packages. `pre-commit` reformats the staged files. `pre-push` runs
-  ESLint, the format check and all unit tests, so a push takes a few minutes. A push of commits that
-  touch `docs_website/` also needs `npm --prefix docs_website install`. Do not skip the hooks with
-  `--no-verify`.
+- The husky hooks need installed packages. `pre-commit` runs Prettier and `eslint --fix` on the
+  staged files. A commit that touches `docs_website/` also needs `npm --prefix docs_website install`.
+  `pre-push` runs ESLint, the format check and all unit tests, so a push takes a few minutes. Do not
+  skip the hooks with `--no-verify`.
 - A change that a user can see also needs a carta_e2e_lite test. See
   `carta-tools/agent-workspace/guides/frontend-e2e.md`.
 
@@ -35,11 +34,12 @@
   new fields in the workspace schema in `schemas/`, and test the save and the restore.
 - **Scripting.** carta-python drives the frontend through `AppStore` and its enums.
   `npm run check-python-api` and `npm run check-python-enum` check a carta-python manifest
-  (`--manifest FILE`) against them. carta-python does not keep the manifest on its default branch
+  against them: `npm run check-python-api -- --manifest FILE`. carta-python does not keep the manifest on its default branch
   yet: ask the developer where it is.
 - **Changelog.** `CHANGELOG.md` is for users. Describe what a user sees, and link the issue as the
   other entries do. Leave out schemas and other internals.
-- **User docs.** `docs_website/docs/` documents the next release. Leave `versioned_docs/` as it is:
+- **Developer docs.** `docs_website/docs/` documents the next release for developers, with the
+  contributing guide and the code snippet tutorial. The user manual is in `CARTAvis/manual_source`. Leave `versioned_docs/` as it is:
   it documents released versions.
 
 ## Pull requests

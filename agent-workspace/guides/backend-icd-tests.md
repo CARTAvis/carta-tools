@@ -8,7 +8,7 @@ it up and run it. Its own CI runs a stage with `scripts/run_test_stage.sh`.
 
 - Run Jest with `CI=true`. Without it, Jest starts watch mode and never returns. Some scripts in
   `scripts/` call `npm test` without it.
-- Start a local backend yourself (see `local-stack.md`). Do not use `scripts/start_backend.sh`: it
+- Start a local backend yourself (see `carta-tools/agent-workspace/guides/local-stack.md`). Do not use `scripts/start_backend.sh`: it
   stops any backend on its port, and reads the images from the fixed folder `/images`.
   `run_test_stage.sh` calls it when the backend crashes.
 - The tests read `serverURL0` in `src/test/config.json`. The README's `serverURL` is not read.

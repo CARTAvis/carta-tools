@@ -34,9 +34,15 @@ a build, list the libraries it links to with `otool -L` (macOS) or `ldd` (Linux)
 
 ## Start a backend for ICD-RxJS
 
-Run it without authentication and without a frontend, on its own port, with the test images as its
-top-level folder, as ICD-RxJS CI does: `--debug_no_auth --no_frontend --port <port>
---top_level_folder <images>`. `carta_backend --help` lists the other flags.
+Run it as ICD-RxJS CI does: without authentication, a frontend or a database, on its own port, with
+the test images as its starting folder and its top-level folder:
+
+```
+carta_backend <images> --top_level_folder <images> --debug_no_auth --no_frontend --no_database --port <port>
+```
+
+The starting folder must be inside the top-level folder, or the backend exits. Without the first
+`<images>`, the starting folder is the current folder. `carta_backend --help` lists the other flags.
 
 carta_e2e_lite starts its own backend, from the backend and frontend builds that its set-up asks
 for.

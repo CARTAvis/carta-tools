@@ -19,7 +19,8 @@ if [ "$(basename "$checkout")" != carta-tools ]; then
     echo "error: the checkout is $checkout. Its folder must be named carta-tools." >&2
     exit 1
 fi
-if [ "$workspace" = "$HOME" ] || [ "$workspace" = / ]; then
+home=${HOME:-}
+if [ "$workspace" = "${home%/}" ] || [ "$workspace" = / ]; then
     echo "error: $checkout is directly in $workspace." >&2
     echo "Clone carta-tools into a folder that holds only CARTA repositories, such as ~/carta." >&2
     exit 1
@@ -44,6 +45,6 @@ fi
 if [ ! -e "$workspace/CLAUDE.md" ] && [ ! -L "$workspace/CLAUDE.md" ]; then
     printf '@AGENTS.md\n' > "$workspace/CLAUDE.md"
     echo "wrote $workspace/CLAUDE.md"
-elif ! grep -qx '@AGENTS.md' "$workspace/CLAUDE.md" 2>/dev/null; then
+elif ! grep -Fqx '@AGENTS.md' "$workspace/CLAUDE.md" 2>/dev/null; then
     echo "$workspace/CLAUDE.md exists. Add the line @AGENTS.md to it." >&2
 fi

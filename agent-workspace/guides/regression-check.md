@@ -16,5 +16,7 @@ merge-base`). A result without the baseline beside it shows nothing.
    each case several times. ICD-RxJS `src/performance/` and carta_robot_test `psrecord_test/` hold
    ready-made cases. Report the median of each build, and the difference in percent.
 
-Done: the two builds' results stand side by side. Each test that differs, and each performance
+## Done
+
+The two builds' results stand side by side. Each test that differs, and each performance
 difference larger than the spread between runs of one build, has an explanation.

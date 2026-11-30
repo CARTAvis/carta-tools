@@ -22,5 +22,7 @@ widget's tests cover.
 - Do not select a test by `file:line` after editing a spec: the line may now belong to another test.
   Select it with `-g` and its title.
 
-Done: the new test meets the test rule in the workspace's `AGENTS.md`, and its widget's file in
+## Done
+
+The new test meets the test rule in the workspace's `AGENTS.md`, and its widget's file in
 `test-plans/` lists it.

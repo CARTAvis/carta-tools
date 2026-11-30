@@ -64,25 +64,29 @@ fi
 
 mkdir -p "$scratch/renamed"
 ln -s "$repo" "$scratch/renamed/tools"
-if ! "$scratch/renamed/tools/agent-workspace/setup.sh" >/dev/null 2>&1 && [ ! -e "$scratch/renamed/AGENTS.md" ]; then
+if ! "$scratch/renamed/tools/agent-workspace/setup.sh" >/dev/null 2>&1 && [ ! -e "$scratch/renamed/AGENTS.md" ] \
+    && [ ! -L "$scratch/renamed/AGENTS.md" ]; then
     pass "a checkout not named carta-tools is refused"
 else
     fail "a checkout not named carta-tools is refused"
 fi
 
 ws=$(new_workspace home)
-if ! HOME="$ws" setup "$ws" && [ ! -e "$ws/AGENTS.md" ]; then
-    pass "a checkout directly in the home folder is refused"
-else
-    fail "a checkout directly in the home folder is refused"
-fi
+for home in "$ws" "$ws/"; do
+    if ! HOME="$home" setup "$ws" && [ ! -e "$ws/AGENTS.md" ] && [ ! -L "$ws/AGENTS.md" ]; then
+        pass "a checkout directly in the home folder $home is refused"
+    else
+        fail "a checkout directly in the home folder $home is refused"
+    fi
+done
 
-# Every carta-tools/... path in the docs exists, other than patterns such as <repository> and the old
-# path that the README names on purpose.
-missing=$(grep -ohE 'carta-tools/[A-Za-z0-9_./<>-]+' "$repo"/agent-workspace/*.md "$repo"/agent-workspace/*/*.md \
-    | sed 's/[.,)]*$//' | grep -v '<' | grep -vx carta-tools/workspace/AGENTS.md | sort -u | while read -r path; do
+# Every carta-tools/... path in the docs exists, other than patterns such as <repository>, the
+# literal carta-tools/... and the old path that the README names on purpose.
+missing=$(find "$repo/agent-workspace" -name '*.md' -exec grep -ohE 'carta-tools/[A-Za-z0-9_./<>-]+' {} + \
+    | sed 's/\.*$//' | grep -v '<' | grep -Fvx -e carta-tools/ -e carta-tools/workspace/AGENTS.md \
+    | sort -u | while read -r path; do
         [ -e "$repo/${path#carta-tools/}" ] || echo "$path"
-    done)
+    done || true)
 if [ -z "$missing" ]; then
     pass "every carta-tools path in the docs exists"
 else
