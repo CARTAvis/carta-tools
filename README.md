@@ -11,6 +11,7 @@ component. A tool lives in its own directory, with a README, its pinned dependen
 | Tool | What it does |
 |---|---|
 | [convert/fits2zarr](convert/fits2zarr) | Converts a FITS image to an XRADIO image Zarr store |
+| [convert/zarr-chunk-advisor](convert/zarr-chunk-advisor) | Suggests a Zarr chunk and shard shape for a cube, as a page that runs in a browser |
 
 Each tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its pinned
 dependencies:
