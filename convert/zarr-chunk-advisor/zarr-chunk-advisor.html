@@ -184,7 +184,7 @@ function fmtB(b){return b>=GiB?(b/GiB).toFixed(2)+' GiB':b>=MiB?(b/MiB).toFixed(
 function amp(a){return a.toFixed(a<10?1:0)}
 function fmtT(t){return t<1?(t*1000).toFixed(t<0.01?1:0)+' ms':t<100?t.toFixed(2)+' s':t.toFixed(0)+' s'}
 function pow2(n){const o=[];for(let c=1;c<n;c*=2)o.push(c);o.push(n);return [...new Set(o)]}
-function exp1d(w,c,n){return w>=n?Math.ceil(n/c):Math.min((w+c-1)/c,Math.ceil(n/c))}
+function exp1d(w,c,n){return Math.min((w+c-1)/c,Math.ceil(n/c))}
 // fewest / most chunk columns a w-wide window can touch along one axis
 function range1d(w,c,n){const nc=Math.ceil(n/c);if(w>=n)return [nc,nc];return [Math.min(Math.ceil(w/c),nc),Math.min(Math.ceil((w-1)/c)+1,nc)]}
 // share of start offsets at which a w-wide window touches the fewest chunk columns
@@ -241,7 +241,7 @@ function parseInputs(raw){
   const v=id=>{const x=parseFloat(raw[id]);return Number.isFinite(x)?x:NaN};
   // A size field keeps its default when it is empty; cmin may be 0, the others must be positive.
   const size=(id,def,min0)=>{const x=v(id);return (Number.isFinite(x)&&(min0?x>=0:x>0)?x:def)*MiB};
-  const dt=raw.dtype in dtypes?raw.dtype:'4';
+  const dt=Object.hasOwn(dtypes,raw.dtype)?raw.dtype:'4';
   const S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
      region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:!!raw.minimax,square:!!raw.square,
      lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),
@@ -262,7 +262,9 @@ function candidates(){
     for(const cz of pow2(S.nz)){const cb=cx*cy*cz*S.item;if(cb>=S.cmin&&cb<=S.cmax)out.push(evaluate(cx,cy,cz))}
   }
   if(!out.length&&S.cmin<=S.cmax&&S.nx*S.ny*S.nz*S.item<S.cmin)out.push(evaluate(S.nx,S.ny,S.nz));
-  return out.sort((a,b)=>a.score-b.score);
+  // On a tie, prefer the squarer xy chunk, then the wider x, so the pick does not depend on loop order.
+  const skew=r=>Math.abs(Math.log2(r.c[0]/r.c[1]));
+  return out.sort((a,b)=>a.score-b.score||skew(a)-skew(b)||b.c[0]-a.c[0]);
 }
 // model:end
 
@@ -312,7 +314,8 @@ function render(){
 
   const V=1*MiB/S.item,cxy=Math.sqrt(V*S.nx*S.ny/S.nz*((S.wxy||1e-9)/(S.wz||1e-9))),ax=S.square?Math.sqrt(cxy):Math.sqrt(cxy*S.nx/S.ny);
   // The estimate balances weighted plane and spectrum time, so it means nothing for minimax or a zero weight.
-  const est=!S.minimax&&S.wxy>0&&S.wz>0?`Analytic balanced estimate at 1 MiB: cx ≈ ${ax.toFixed(0)}, cy ≈ ${(cxy/ax).toFixed(0)}, cz ≈ ${(V/cxy).toFixed(0)}. `:'';
+  const clamp=(x,n)=>Math.min(Math.max(x,1),n),ex=clamp(ax,S.nx),ey=clamp(cxy/ax,S.ny),ez=clamp(V/(ex*ey),S.nz);
+  const est=!S.minimax&&S.wxy>0&&S.wz>0?`Analytic balanced estimate at 1 MiB: cx ≈ ${ex.toFixed(0)}, cy ≈ ${ey.toFixed(0)}, cz ≈ ${ez.toFixed(0)}. `:'';
   $('analytic').textContent=`${est}${results.length} candidates scored.`;
 
   const shape=[S.nz,S.ny,S.nx];
@@ -364,10 +367,13 @@ function drawPlot(){
   const s0=results[selIdx];
   const F=S.F,xs=results.map(r=>r.tp).concat(F?[F.tp]:[]),ys=results.map(r=>r.ts).concat([s0.tsMin,s0.tsMax],F?[F.ts]:[]);
   // one shared log range for both axes, so equal distances mean equal time on x and y
-  const all=xs.concat(ys);
+  const all=xs.concat(ys).filter(v=>v>0&&Number.isFinite(v));
+  if(!all.length){svg.innerHTML='';return}
   const l0=Math.floor(Math.log10(Math.min(...all))),l1=Math.max(Math.ceil(Math.log10(Math.max(...all))),l0+1);
-  const X=v=>m.l+(Math.log10(v)-l0)/(l1-l0)*(W-m.l-m.r);
-  const Y=v=>H-m.b-(Math.log10(v)-l0)/(l1-l0)*(H-m.t-m.b);
+  // A time of 0 sits on the axis minimum instead of at minus infinity.
+  const lg=v=>Math.log10(Math.max(v,10**l0));
+  const X=v=>m.l+(lg(v)-l0)/(l1-l0)*(W-m.l-m.r);
+  const Y=v=>H-m.b-(lg(v)-l0)/(l1-l0)*(H-m.t-m.b);
   let g='';
   const lab=e=>{const t=10**e;return t<1?+(t*1000).toPrecision(3)+'ms':t+'s'};
   for(let e=l0;e<=l1;e++){const x=X(10**e),y=Y(10**e);
@@ -392,7 +398,8 @@ const ro=new ResizeObserver(drawPlot);ro.observe(svg);
 $('f').addEventListener('input',compute);
 $('f').addEventListener('submit',e=>e.preventDefault());
 document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{const p=presets[b.dataset.p];for(const k in p)$(k).value=p[k];compute()}));
-const pick=e=>{const tr=e.target.closest('tr[data-i]');if(!tr)return;selIdx=+tr.dataset.i;render()};
+// render() rebuilds the table, so put the focus back on the chosen row.
+const pick=e=>{const tr=e.target.closest('tr[data-i]');if(!tr)return;selIdx=+tr.dataset.i;render();$('tb').querySelector(`tr[data-i="${selIdx}"]`)?.focus()};
 $('tb').addEventListener('click',pick);
 $('tb').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}});
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
