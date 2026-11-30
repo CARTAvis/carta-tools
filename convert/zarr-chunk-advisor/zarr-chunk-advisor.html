@@ -73,7 +73,7 @@ td{padding:8px 10px;border-bottom:1px solid var(--grid);text-align:right;white-s
 th:first-child,td:first-child{text-align:left}
 tbody tr{cursor:pointer}tbody tr:hover{background:var(--grid)}
 tr.sel td{font-weight:600}tr.sel td:first-child{box-shadow:inset 3px 0 var(--red)}
-.pickb{min-height:32px;padding:4px 8px;font:inherit;font-variant-numeric:tabular-nums}
+.pickb,.pickb[aria-pressed=true]{min-height:0;padding:0;border:0;border-radius:2px;background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums;text-align:left;cursor:pointer}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .codehead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
@@ -508,14 +508,12 @@ $('f').addEventListener('input',compute);
 $('f').addEventListener('submit',e=>e.preventDefault());
 document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{const p=presets[b.dataset.p];for(const k in p)$(k).value=p[k];compute()}));
 // A click anywhere on a row picks it; the button in its first cell gives keyboards the same.
-// render() rebuilds the table, so put the focus back on the chosen button. A pointer click also brings the
-// result into view; a keyboard pick keeps its place and hears the live message.
+// render() rebuilds the table, so put the focus back on the chosen button. The live message announces the pick.
 const pick=e=>{
   const tr=e.target.closest('tr[data-i]');if(!tr)return;
   selIdx=+tr.dataset.i;render();
   $('tb').querySelector(`button[data-i="${selIdx}"]`)?.focus({preventScroll:true});
   const r=results[selIdx];$('liveMsg').textContent=`Showing candidate ${selIdx+1}: chunk ${r.c.join(' by ')}, ${fmtB(r.cb)}.`;
-  if(e.detail>0&&$('resultCard').getBoundingClientRect().top<0)$('resultCard').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 };
 $('tb').addEventListener('click',pick);
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
