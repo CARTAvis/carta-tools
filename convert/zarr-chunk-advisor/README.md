@@ -3,8 +3,10 @@
 A single HTML page that suggests a Zarr v3 chunk and shard shape for a 3D cube. Open
 `zarr-chunk-advisor.html` in a browser; it needs no server and no install.
 
-The page scores every power-of-two chunk shape for two reads: a full xy plane, and the z-profile of
-a small xy region. The cost model adds a latency per chunk to the bytes read divided by the
+The page scores chunk shapes for two reads: a full xy plane, and the z-profile of a small xy region.
+Each chunk length is a power of two or the whole axis. Only chunks within the size window (0.25 to
+8 MiB by default) are scored, and the xy shape stays within 4 times the image's aspect ratio unless
+"Square xy chunk" is set. A cube smaller than the window is one chunk. The cost model adds a latency per chunk to the bytes read divided by the
 bandwidth. It also shows the same cube as an uncompressed FITS file for comparison.
 
 The latency per chunk decides the answer. Measure one chunk read (I/O and decompression) on the
