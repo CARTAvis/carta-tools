@@ -16,3 +16,12 @@ target storage and enter it, instead of relying on the presets.
 The page prints the chosen layout as zarr-python and TensorStore code. To use it with
 [fits2zarr](../fits2zarr), put z on the frequency axis and x, y on l, m. For example, chunk
 256 × 256 × 16 with shard 1024 × 1024 × 256 becomes `--chunks 0,16,0,256,256 --shards 0,256,0,1024,1024`.
+
+## Tests
+
+`tests/model.test.mjs` checks the cost model, the code between `model:begin` and `model:end` in the
+page. It needs only Node 22 or later:
+
+```bash
+node --test convert/zarr-chunk-advisor/tests/*.test.mjs
+```
