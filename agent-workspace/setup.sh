@@ -5,14 +5,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Make the folder above this carta-tools checkout a CARTA workspace for coding agents.
-# AGENTS.md there links to workspace/AGENTS.md, so it stays current with git pull.
+# AGENTS.md there links to agent-workspace/AGENTS.md, so it stays current with git pull.
 # CLAUDE.md there imports AGENTS.md.
 set -euo pipefail
 unset CDPATH
 
 checkout=$(cd -- "$(dirname -- "$0")/.." && pwd)
 workspace=$(dirname "$checkout")
-target=carta-tools/workspace/AGENTS.md
+target=carta-tools/agent-workspace/AGENTS.md
 
 # The docs name their paths from the workspace, through the folder name carta-tools.
 if [ "$(basename "$checkout")" != carta-tools ]; then
@@ -28,6 +28,10 @@ echo "workspace: $workspace"
 
 if [ "$(readlink "$workspace/AGENTS.md" 2>/dev/null)" = "$target" ]; then
     echo "AGENTS.md is already linked"
+elif [ "$(readlink "$workspace/AGENTS.md" 2>/dev/null)" = carta-tools/workspace/AGENTS.md ]; then
+    # Before agent-workspace/ held it, AGENTS.md was in workspace/.
+    ln -sfn "$target" "$workspace/AGENTS.md"
+    echo "relinked $workspace/AGENTS.md to $target"
 elif [ -e "$workspace/AGENTS.md" ] || [ -L "$workspace/AGENTS.md" ]; then
     echo "error: $workspace/AGENTS.md exists and is not a link to $target." >&2
     echo "Move it away, and run this script again." >&2

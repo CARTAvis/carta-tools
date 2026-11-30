@@ -1,7 +1,7 @@
 # carta-tools
 
 Tools for CARTA developers and site operators that are not part of a CARTA release: converting images
-for CARTA, and measuring how CARTA performs.
+for CARTA, measuring how CARTA performs, and setting up coding agents to work on CARTA.
 
 A tool belongs here when more than one person uses it and it does not belong to a single CARTA
 component. A tool lives in its own directory, with a README. A command-line tool also has its
@@ -13,6 +13,7 @@ pinned dependencies and its tests.
 |---|---|
 | [convert/fits2zarr](convert/fits2zarr) | Converts a FITS image to an XRADIO image Zarr store |
 | [convert/zarr-chunk-advisor](convert/zarr-chunk-advisor) | Suggests a Zarr chunk and shard shape for a cube, as a page that runs in a browser |
+| [agent-workspace](agent-workspace) | Docs that introduce CARTA to a coding agent, and a script that sets up a workspace for them |
 
 Each command-line tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its
 pinned dependencies:
@@ -27,23 +28,7 @@ a section to its changelog, commit, and tag that commit `<tool>-v<VERSION>`. CI 
 not match the script's `VERSION`.
 
 zarr-chunk-advisor is a single HTML page instead. Open it in a browser; it has no version or tags.
-Its tests run in Node.
-
-## A workspace for coding agents
-
-`workspace/AGENTS.md` and `docs/agents/` introduce CARTA to a coding agent. `docs/repos/` holds the
-`AGENTS.md` of each CARTA repository that does not keep one yet. To use them, make a
-folder for CARTA, clone carta-tools into it and run the setup script:
-
-```bash
-mkdir ~/carta && cd ~/carta
-git clone https://github.com/CARTAvis/carta-tools.git
-carta-tools/workspace/setup.sh
-```
-
-Then start the agent in `~/carta`, not inside a repository: some agents look for `AGENTS.md` only up
-to the root of the repository they start in. The agent clones the other repositories when a task
-needs them.
+Its tests run in Node. agent-workspace is a set of docs and a setup script, with no version either.
 
 ## CARTA repositories
 

@@ -25,7 +25,7 @@
   touch `docs_website/` also needs `npm --prefix docs_website install`. Do not skip the hooks with
   `--no-verify`.
 - A change that a user can see also needs a carta_e2e_lite test. See
-  `carta-tools/docs/agents/frontend-e2e.md`.
+  `carta-tools/agent-workspace/guides/frontend-e2e.md`.
 
 ## What a change also touches
 

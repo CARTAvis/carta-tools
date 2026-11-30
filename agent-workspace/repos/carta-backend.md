@@ -23,7 +23,7 @@
   Run CMake again after the LFS files arrive or change.
 - Run the unit tests with `./carta_backend_tests` in `build/test`, as CI does.
 - A change in how the backend answers an ICD message also needs an ICD-RxJS test. See
-  `carta-tools/docs/agents/backend-icd-tests.md`.
+  `carta-tools/agent-workspace/guides/backend-icd-tests.md`.
 
 ## Code
 

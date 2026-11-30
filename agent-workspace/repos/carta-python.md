@@ -16,7 +16,7 @@ interface, so most of what it does is defined in carta-frontend.
 - A new or changed call needs the frontend action that it calls. Check that the action exists in
   carta-frontend at the commit that the change targets.
 - carta-frontend's `check-python-api` and `check-python-enum` check a carta-python manifest against
-  the frontend. See `carta-tools/docs/repos/carta-frontend.md`.
+  the frontend. See `carta-tools/agent-workspace/repos/carta-frontend.md`.
 
 ## Done
 

@@ -9,7 +9,7 @@ Follow this order. Installing a system package can upgrade a library that an ear
 to, so install everything before building anything.
 
 1. Install the system packages, after asking the developer:
-   - the backend's build dependencies (see `carta-tools/docs/repos/carta-backend.md`);
+   - the backend's build dependencies (see `carta-tools/agent-workspace/repos/carta-backend.md`);
    - git-lfs, for the backend's test data;
    - fits2idia, which makes HDF5 test images. Install a package, as its README says. Install it
      now, even when the task does not need it yet, so that a later install does not upgrade a
@@ -21,7 +21,7 @@ to, so install everything before building anything.
    backend branch needs it.
 5. Build the backend, and run its unit tests.
 6. Build the frontend's WebAssembly libraries, then the frontend (see
-   `carta-tools/docs/repos/carta-frontend.md`).
+   `carta-tools/agent-workspace/repos/carta-frontend.md`).
 
 A task that only needs a frontend to look at the backend can use the production frontend from npm,
 when its ICD version equals the backend's.

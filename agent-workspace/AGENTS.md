@@ -34,14 +34,14 @@ submodules and branches.
 
 Paths are relative to this folder. Read the doc that matches the task before starting it:
 
-- `carta-tools/docs/agents/local-stack.md`: setting up a new machine in order, rebuilding after a system package changes, starting a backend for ICD-RxJS, and where test images come from.
-- `carta-tools/docs/agents/backend-icd-tests.md`: writing or running an ICD-RxJS test, for a backend feature or bug fix, or changing an ICD message.
-- `carta-tools/docs/agents/frontend-e2e.md`: writing or running a carta_e2e_lite browser test, for a frontend feature or bug fix.
-- `carta-tools/docs/agents/regression-check.md`: showing that a change, such as a refactor, keeps the performance and the behaviour.
+- `carta-tools/agent-workspace/guides/local-stack.md`: setting up a new machine in order, rebuilding after a system package changes, starting a backend for ICD-RxJS, and where test images come from.
+- `carta-tools/agent-workspace/guides/backend-icd-tests.md`: writing or running an ICD-RxJS test, for a backend feature or bug fix, or changing an ICD message.
+- `carta-tools/agent-workspace/guides/frontend-e2e.md`: writing or running a carta_e2e_lite browser test, for a frontend feature or bug fix.
+- `carta-tools/agent-workspace/guides/regression-check.md`: showing that a change, such as a refactor, keeps the performance and the behaviour.
 
 ## Rules
 
-- Before working in a repository, read `carta-tools/docs/repos/<repository>.md`, if there is one,
+- Before working in a repository, read `carta-tools/agent-workspace/repos/<repository>.md`, if there is one,
   and the repository's own `AGENTS.md` and `CLAUDE.md`, if it has them. The repository's own files
   win over carta-tools on how to build, test and write code in that repository. The rules below
   still hold.
@@ -75,7 +75,7 @@ Paths are relative to this folder. Read the doc that matches the task before sta
 - Ask the developer before installing system packages, before stopping a process that you did not
   start, and before a run that changes files outside this folder, such as `~/.carta`. A package
   install can upgrade a library that a build links to: rebuild it afterwards (see
-  `carta-tools/docs/agents/local-stack.md`).
+  `carta-tools/agent-workspace/guides/local-stack.md`).
 - Ask the developer before the first push of a branch and before every force-push. Also ask before
   anything else that others see on GitHub: creating, editing, commenting on, closing or merging an
   issue or a pull request, requesting reviewers, or deleting a remote branch.
@@ -88,7 +88,7 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   `src/test/config.json` or local paths in a `CMakeLists.txt`.
 - An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS, with one
   pull request in each. Each pull request names the others. See
-  `carta-tools/docs/agents/backend-icd-tests.md`.
+  `carta-tools/agent-workspace/guides/backend-icd-tests.md`.
 - A schema change spans schemas, carta-frontend and carta-backend. The schemas commit must be on
   GitHub before the submodules of both point at it. A backend with older schemas can reject a
   workspace that has the new fields.
