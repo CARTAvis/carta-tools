@@ -113,11 +113,11 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
       </div>
       <div class="row">
         <div><label for="lat">ms / chunk</label><input id="lat" type="number" min="0" step="0.1" value="1"></div>
-        <div><label for="bw">MiB/s</label><input id="bw" type="number" min="1" value="1000"></div>
+        <div><label for="bw" title="Uncompressed MiB a second that reading and decompressing yield, across all threads; usually set by the CPU, not the disk">Decode MiB/s</label><input id="bw" type="number" min="1" value="1000"></div>
         <div><label for="threads">Threads</label><input id="threads" type="number" min="1" value="8"></div>
       </div>
       <div class="row">
-        <div><label for="cmin">Chunk min MiB</label><input id="cmin" type="number" min="0.01" step="0.25" value="0.25"></div>
+        <div><label for="cmin">Chunk min MiB</label><input id="cmin" type="number" min="0.01" step="0.25" value="1"></div>
         <div><label for="cmax">Chunk max MiB</label><input id="cmax" type="number" min="0.01" step="1" value="8"></div>
         <div><label for="starget">Shard MiB</label><input id="starget" type="number" min="1" value="1024"></div>
       </div>
@@ -251,7 +251,7 @@ function parseInputs(raw){
   const S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
      region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:!!raw.minimax,square:!!raw.square,
      lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),
-     cmin:size('cmin',0.25,true),cmax:size('cmax',8,false),starget:size('starget',1024,false),
+     cmin:size('cmin',1,true),cmax:size('cmax',8,false),starget:size('starget',1024,false),
      fseek:Math.max(0,v('fseek')||0),fblock:Math.max(512,(v('fblock')||4)*KiB)};
   if(S.wxy+S.wz===0)S.wxy=S.wz=1;
   return S;

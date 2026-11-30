@@ -4,11 +4,11 @@ A single HTML page that suggests a Zarr v3 chunk and shard shape for a 3D cube. 
 `zarr-chunk-advisor.html` in a browser; it needs no server and no install.
 
 The page scores chunk shapes for two reads: a full xy plane, and the z-profile of a small xy region.
-Each chunk length is a power of two or the whole axis. Only chunks within the size window (0.25 to
+Each chunk length is a power of two or the whole axis. Only chunks within the size window (1 to
 8 MiB by default) are scored, and the xy shape stays within 4 times the image's aspect ratio. With
 "Square xy chunk", x and y share one length, up to the shorter axis. A cube smaller than the window
-is one chunk. The cost model adds a latency per chunk to the bytes read divided by the bandwidth. It
-also shows the same cube as an uncompressed FITS file for comparison.
+is one chunk. The cost model adds a latency per chunk to the bytes read divided by the decode
+bandwidth. It also shows the same cube as an uncompressed FITS file for comparison.
 
 The latency per chunk decides the answer. Measure one chunk read (I/O and decompression) on the
 target storage and enter it, instead of relying on the presets.
@@ -16,8 +16,10 @@ target storage and enter it, instead of relying on the presets.
 Three presets are measured: a Mac mini's SSD, a workstation's NVMe and Lustre. They are fitted to
 the cold plane reads in carta-zarr's
 [chunk-size report](https://github.com/CARTAvis/carta-zarr/blob/dev/docs/measurements/chunk-size.md).
-On those machines the bandwidth is set by decompression on the CPU, not by the disk. The model fits
-their planes to within 4 to 8%, but predicts their spectra 1.2 to 3 times too fast.
+On those machines the decode bandwidth, the uncompressed MiB a second that reading and decompressing
+yield, is set by the CPU, not by the disk. The model fits their planes to within 4 to 8%, but
+predicts their spectra 1.2 to 3 times too fast. The default chunk minimum of 1 MiB is the smallest
+size measured there.
 
 The page prints the chosen layout as zarr-python and TensorStore code. To use it with
 [fits2zarr](../fits2zarr), put z on the frequency axis and x, y on l, m. For example, chunk
