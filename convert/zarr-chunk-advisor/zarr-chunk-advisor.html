@@ -175,12 +175,10 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 
 <script>
 {
+// model:begin. The cost model, without the page. tests/model.test.mjs runs this block in Node.
+// It reads the inputs from S, which the page declares after the block.
 const MiB=1048576,KiB=1024,GiB=1073741824;
-const $=id=>document.getElementById(id);
-const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','cmin','cmax','starget','fseek','fblock'];
 const dtypes={'1':'uint8','2':'int16','2.f':'float16','4':'float32','4.i':'int32','8':'float64'};
-const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,fseek:20,fblock:64}};
-let S={},results=[],selIdx=0;
 
 function fmtB(b){return b>=GiB?(b/GiB).toFixed(2)+' GiB':b>=MiB?(b/MiB).toFixed(2)+' MiB':b>=KiB?(b/KiB).toFixed(0)+' KiB':Math.round(b)+' B'}
 function amp(a){return a.toFixed(a<10?1:0)}
@@ -237,35 +235,48 @@ function chooseShard(ch){
     sh.splice(0,3,...best[1]);
   }
 }
-function read(){
-  const v=id=>parseFloat($(id).value);
-  // A size field keeps its default when it is empty or not a number; cmin may be 0, the others must be positive.
+// Turns the raw form values (strings, and booleans for the check boxes) into the inputs of the model.
+function parseInputs(raw){
+  // A value that is not a finite number counts as empty.
+  const v=id=>{const x=parseFloat(raw[id]);return Number.isFinite(x)?x:NaN};
+  // A size field keeps its default when it is empty; cmin may be 0, the others must be positive.
   const size=(id,def,min0)=>{const x=v(id);return (Number.isFinite(x)&&(min0?x>=0:x>0)?x:def)*MiB};
-  const dt=$('dtype').value;
-  S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
-     region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:$('minimax').checked,square:$('square').checked,
+  const dt=raw.dtype in dtypes?raw.dtype:'4';
+  const S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
+     region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:!!raw.minimax,square:!!raw.square,
      lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),
      cmin:size('cmin',0.25,true),cmax:size('cmax',8,false),starget:size('starget',1024,false),
      fseek:Math.max(0,v('fseek')||0),fblock:Math.max(512,(v('fblock')||4)*KiB)};
   if(S.wxy+S.wz===0)S.wxy=S.wz=1;
+  return S;
 }
-const isChk=i=>$(i).type==='checkbox';
-function save(){try{const o={};ids.forEach(i=>o[i]=isChk(i)?$(i).checked:$(i).value);localStorage.setItem('zca',JSON.stringify(o))}catch(e){}}
-function load(){try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o)ids.forEach(i=>{if(o[i]!==undefined){if(isChk(i))$(i).checked=o[i];else $(i).value=o[i]}})}catch(e){}}
-
-function compute(){
-  read();results=[];
-  const ar=S.nx/S.ny;
+// Returns every candidate chunk for S, best score first.
+function candidates(){
+  const out=[],ar=S.nx/S.ny;
   // square mode: one shared xy size, a power of two or the shorter axis, so no chunk is longer than either axis
   const pairs=S.square
     ?pow2(Math.min(S.nx,S.ny)).map(c=>[c,c])
     :pow2(S.nx).flatMap(cx=>pow2(S.ny).map(cy=>[cx,cy]));
   for(const [cx,cy] of pairs){
     const r=(cx/cy)/ar; if(!S.square&&(r<0.25||r>4))continue;
-    for(const cz of pow2(S.nz)){const cb=cx*cy*cz*S.item;if(cb>=S.cmin&&cb<=S.cmax)results.push(evaluate(cx,cy,cz))}
+    for(const cz of pow2(S.nz)){const cb=cx*cy*cz*S.item;if(cb>=S.cmin&&cb<=S.cmax)out.push(evaluate(cx,cy,cz))}
   }
-  if(!results.length&&S.cmin<=S.cmax&&S.nx*S.ny*S.nz*S.item<S.cmin)results.push(evaluate(S.nx,S.ny,S.nz));
-  results.sort((a,b)=>a.score-b.score);
+  if(!out.length&&S.cmin<=S.cmax&&S.nx*S.ny*S.nz*S.item<S.cmin)out.push(evaluate(S.nx,S.ny,S.nz));
+  return out.sort((a,b)=>a.score-b.score);
+}
+// model:end
+
+const $=id=>document.getElementById(id);
+const ids=['nx','ny','nz','dtype','region','wxy','wz','minimax','square','lat','bw','threads','cmin','cmax','starget','fseek','fblock'];
+const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:600,threads:16,fseek:2,fblock:64},s3:{lat:20,bw:300,threads:32,fseek:20,fblock:64}};
+let S={},results=[],selIdx=0;
+const isChk=i=>$(i).type==='checkbox';
+function read(){S=parseInputs(Object.fromEntries(ids.map(i=>[i,isChk(i)?$(i).checked:$(i).value])))}
+function save(){try{const o={};ids.forEach(i=>o[i]=isChk(i)?$(i).checked:$(i).value);localStorage.setItem('zca',JSON.stringify(o))}catch(e){}}
+function load(){try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o)ids.forEach(i=>{if(o[i]!==undefined){if(isChk(i))$(i).checked=o[i];else $(i).value=o[i]}})}catch(e){}}
+
+function compute(){
+  read();results=candidates();
   selIdx=0;render();save();
 }
 function render(){

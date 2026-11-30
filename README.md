@@ -27,6 +27,7 @@ a section to its changelog, commit, and tag that commit `<tool>-v<VERSION>`. CI 
 not match the script's `VERSION`.
 
 zarr-chunk-advisor is a single HTML page instead. Open it in a browser; it has no version or tags.
+Its tests run in Node.
 
 ## CARTA repositories
 
