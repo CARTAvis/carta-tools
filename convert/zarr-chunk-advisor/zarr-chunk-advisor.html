@@ -183,6 +183,7 @@ const presets={nvme:{lat:1,bw:1000,threads:8,fseek:0.1,fblock:4},nfs:{lat:5,bw:6
 let S={},results=[],selIdx=0;
 
 function fmtB(b){return b>=GiB?(b/GiB).toFixed(2)+' GiB':b>=MiB?(b/MiB).toFixed(2)+' MiB':b>=KiB?(b/KiB).toFixed(0)+' KiB':Math.round(b)+' B'}
+function amp(a){return a.toFixed(a<10?1:0)}
 function fmtT(t){return t<1?(t*1000).toFixed(t<0.01?1:0)+' ms':t<100?t.toFixed(2)+' s':t.toFixed(0)+' s'}
 function pow2(n){const o=[];for(let c=1;c<n;c*=2)o.push(c);o.push(n);return [...new Set(o)]}
 function exp1d(w,c,n){return w>=n?Math.ceil(n/c):Math.min((w+c-1)/c,Math.ceil(n/c))}
@@ -209,8 +210,9 @@ function fitsModel(){
   const io=(n,each)=>Math.ceil(n/S.threads)*S.fseek/1e3+n*each/(S.bw*MiB);
   const pb=S.nx*S.ny*fi, tp=S.fseek/1e3+pb/(S.bw*MiB);
   const w=Math.min(S.region,S.nx),h=Math.min(S.region,S.ny),row=w*fi,span=(h-1)*S.nx*fi+row;
-  // Rows of the region are contiguous when the region spans the whole row.
-  const merged=span<=S.fblock||w===S.nx, per=merged?1:h, each=Math.ceil((merged?span:row)/S.fblock)*S.fblock;
+  // One read per row, unless a row's read already reaches the next row; then one read covers the region.
+  const rowEach=Math.ceil(row/S.fblock)*S.fblock;
+  const merged=h===1||rowEach>=S.nx*fi, per=merged?1:h, each=merged?Math.ceil(span/S.fblock)*S.fblock:rowEach;
   if(merged&&each>=pb){
     // Each read reaches the next plane, so the z-profile reads the cube in order.
     const bs=S.nz*pb;
@@ -237,11 +239,13 @@ function chooseShard(ch){
 }
 function read(){
   const v=id=>parseFloat($(id).value);
+  // A size field keeps its default when it is empty or not a number; cmin may be 0, the others must be positive.
+  const size=(id,def,min0)=>{const x=v(id);return (Number.isFinite(x)&&(min0?x>=0:x>0)?x:def)*MiB};
   const dt=$('dtype').value;
   S={nx:Math.max(1,v('nx')|0),ny:Math.max(1,v('ny')|0),nz:Math.max(1,v('nz')|0),item:parseInt(dt),dtype:dtypes[dt],
      region:Math.max(1,v('region')|0),wxy:Math.max(0,v('wxy')||0),wz:Math.max(0,v('wz')||0),minimax:$('minimax').checked,square:$('square').checked,
      lat:Math.max(0,v('lat')||0),bw:Math.max(1,v('bw')||1),threads:Math.max(1,v('threads')|0),
-     cmin:(v('cmin')||0.25)*MiB,cmax:(v('cmax')||8)*MiB,starget:(v('starget')||1024)*MiB,
+     cmin:size('cmin',0.25,true),cmax:size('cmax',8,false),starget:size('starget',1024,false),
      fseek:Math.max(0,v('fseek')||0),fblock:Math.max(512,(v('fblock')||4)*KiB)};
   if(S.wxy+S.wz===0)S.wxy=S.wz=1;
 }
@@ -252,15 +256,15 @@ function load(){try{const o=JSON.parse(localStorage.getItem('zca')||'null');if(o
 function compute(){
   read();results=[];
   const ar=S.nx/S.ny;
-  // square mode: one shared xy size, from powers of two plus both axis lengths
+  // square mode: one shared xy size, a power of two or the shorter axis, so no chunk is longer than either axis
   const pairs=S.square
-    ?[...new Set([...pow2(Math.max(S.nx,S.ny)),S.nx,S.ny])].filter(c=>c<=Math.max(S.nx,S.ny)).map(c=>[c,c])
+    ?pow2(Math.min(S.nx,S.ny)).map(c=>[c,c])
     :pow2(S.nx).flatMap(cx=>pow2(S.ny).map(cy=>[cx,cy]));
   for(const [cx,cy] of pairs){
     const r=(cx/cy)/ar; if(!S.square&&(r<0.25||r>4))continue;
     for(const cz of pow2(S.nz)){const cb=cx*cy*cz*S.item;if(cb>=S.cmin&&cb<=S.cmax)results.push(evaluate(cx,cy,cz))}
   }
-  if(!results.length&&S.nx*S.ny*S.nz*S.item<S.cmin)results.push(evaluate(S.nx,S.ny,S.nz));
+  if(!results.length&&S.cmin<=S.cmax&&S.nx*S.ny*S.nz*S.item<S.cmin)results.push(evaluate(S.nx,S.ny,S.nz));
   results.sort((a,b)=>a.score-b.score);
   selIdx=0;render();save();
 }
@@ -281,8 +285,8 @@ function render(){
   $('shardInfo').textContent=`${fmtB(sx*sy*sz*S.item)} · ${perShard.toLocaleString()} chunks per shard`;
   const useful=Math.min(S.region,S.nx)*Math.min(S.region,S.ny)*S.nz*S.item, plane=S.nx*S.ny*S.item;
   $('tp').textContent=fmtT(r.tp);$('ts').textContent=fmtT(r.ts);
-  $('dp').textContent=`${r.np.toLocaleString()} chunks · ${fmtB(r.bp)} · ${(r.bp/plane).toFixed(0)}× amplification`;
-  $('ds').textContent=`avg ${(+r.ns.toFixed(1)).toLocaleString()} chunks · ${fmtB(r.bs)} · ${(r.bs/useful).toFixed(0)}× for ${Math.min(S.region,S.nx)}×${Math.min(S.region,S.ny)} px`;
+  $('dp').textContent=`${r.np.toLocaleString()} chunks · ${fmtB(r.bp)} · ${amp(r.bp/plane)}× amplification`;
+  $('ds').textContent=`avg ${(+r.ns.toFixed(1)).toLocaleString()} chunks · ${fmtB(r.bs)} · ${amp(r.bs/useful)}× for ${Math.min(S.region,S.nx)}×${Math.min(S.region,S.ny)} px`;
   $('rs').textContent=r.nsMin===r.nsMax
     ?`Every placement: ${r.nsMin.toLocaleString()} chunks`
     :`Placement range: ${r.nsMin.toLocaleString()}–${r.nsMax.toLocaleString()} chunks · ${fmtT(r.tsMin)}–${fmtT(r.tsMax)} · ${(r.pIn*100).toFixed(0)}% of placements hit the minimum`;
@@ -296,7 +300,9 @@ function render(){
   tb.innerHTML=results.slice(0,12).map((q,i)=>`<tr tabindex="0" data-i="${i}" class="${i===selIdx?'sel':''}"><td>${q.c.join('×')}</td><td>${fmtB(q.cb)}</td><td>${q.np.toLocaleString()}</td><td class="hide-s">${fmtB(q.bp)}</td><td>${fmtT(q.tp)}</td><td>${rng(q.nsMin,q.nsMax,v=>v.toLocaleString())}</td><td class="hide-s">${fmtT(q.ts)}</td><td>${rng(q.tsMin,q.tsMax,fmtT)}</td><td>${q.score.toFixed(3)}</td></tr>`).join('');
 
   const V=1*MiB/S.item,cxy=Math.sqrt(V*S.nx*S.ny/S.nz*((S.wxy||1e-9)/(S.wz||1e-9))),ax=S.square?Math.sqrt(cxy):Math.sqrt(cxy*S.nx/S.ny);
-  $('analytic').textContent=`Analytic balanced estimate at 1 MiB: cx ≈ ${ax.toFixed(0)}, cy ≈ ${(cxy/ax).toFixed(0)}, cz ≈ ${(V/cxy).toFixed(0)}. ${results.length} candidates scored.`;
+  // The estimate balances weighted plane and spectrum time, so it means nothing for minimax or a zero weight.
+  const est=!S.minimax&&S.wxy>0&&S.wz>0?`Analytic balanced estimate at 1 MiB: cx ≈ ${ax.toFixed(0)}, cy ≈ ${(cxy/ax).toFixed(0)}, cz ≈ ${(V/cxy).toFixed(0)}. `:'';
+  $('analytic').textContent=`${est}${results.length} candidates scored.`;
 
   const shape=[S.nz,S.ny,S.nx];
   $('zc').textContent=`import zarr
@@ -333,7 +339,7 @@ arr = zarr.create_array(
   $('fdp').textContent=`1 contiguous read · ${fmtB(F.pb)} · 1× amplification`;
   $('fts').textContent=fmtT(F.ts);
   $('fds').textContent=F.seq?`1 sequential read of the whole cube · ${fmtB(F.bs)}`:`${F.n.toLocaleString()} reads (${F.per} per plane) of ${fmtB(F.each)} · ${fmtB(F.bs)} total`;
-  const x=(a,b)=>a>b?`${(a/b).toFixed(a/b<10?1:0)}× slower`:`${(b/a).toFixed(b/a<10?1:0)}× faster`;
+  const x=(a,b)=>a>b*1.05?`${amp(a/b)}× slower`:b>a*1.05?`${amp(b/a)}× faster`:'about the same';
   $('fvs').textContent=`plane ${x(r.tp,F.tp)}`;
   $('fvsd').textContent=`spectrum ${x(r.ts,F.ts)} (average placement); Zarr may also be smaller on disk once compressed`;
   drawPlot();
