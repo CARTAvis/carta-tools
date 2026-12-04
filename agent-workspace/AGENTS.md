@@ -57,8 +57,17 @@ Paths are relative to this folder. Read the doc that matches the task before sta
 - To save a slow build that rarely changes, copy it from another worktree, such as the frontend's
   WebAssembly libraries (`wasm_libs/built` and `wasm_libs/zstd/build/standalone_zstd.a`). Do not
   link it: a branch that changes it would change the other worktree too.
-- A worktree separates files, not ports. Give each backend its own port, and check which build
-  answers on a port before trusting a test result.
+- Never rebuild in place a build that other runs use, such as a dev build that a backend serves
+  with `--frontend_folder`. A rebuild deletes `build/` while a run may still serve it. Build a newer
+  commit in a new worktree named after it, such as `worktrees/carta-frontend/dev-<sha>`, and point
+  a link at the one to use: `ln -sfn dev-<sha> worktrees/carta-frontend/dev-current`.
+- Install a library that other builds link, such as carta-zarr for the backend, into a folder in
+  this workspace named after its commit, such as `worktrees/carta-zarr/prefix-<sha>`. Do not
+  install it into a temporary folder such as `/tmp`, and do not install a newer version over it.
+  A build that links a removed or replaced library fails when it starts or rebuilds.
+- A worktree separates files, not ports. Give each backend its own port. Check that the port is
+  free first, such as with `lsof -i :<port>`, and check which build answers on a port before
+  trusting a test result.
 - Never commit to a repository's default branch. Work on a branch from it. In most CARTA
   repositories the default branch is `dev`.
 - Write code, commits, issues and pull requests in English.
@@ -76,6 +85,12 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   start, and before a run that changes files outside this folder, such as `~/.carta`. A package
   install can upgrade a library that a build links to: rebuild it afterwards (see
   `carta-tools/agent-workspace/guides/local-stack.md`).
+- Ask the developer before removing or rebuilding a folder that you did not create. Before
+  removing or rebuilding any folder, check that no process uses it, such as with
+  `lsof +D <folder>`, and that `<folder>/.in-use/` holds no file of a running process.
+- When several agents share this workspace, mark a build while a run uses it: put a file in
+  `<folder>/.in-use/`, named after your session, with your process id and the start time. Remove it
+  when the run ends.
 - Ask the developer before the first push of a branch and before every force-push. Also ask before
   anything else that others see on GitHub: creating, editing, commenting on, closing or merging an
   issue or a pull request, requesting reviewers, or deleting a remote branch.
