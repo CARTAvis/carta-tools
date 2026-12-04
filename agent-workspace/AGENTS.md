@@ -89,6 +89,12 @@ Paths are relative to this folder. Read the doc that matches the task before sta
 - An ICD message change spans carta-protobuf, carta-backend, carta-frontend and ICD-RxJS, with one
   pull request in each. Each pull request names the others. See
   `carta-tools/agent-workspace/guides/backend-icd-tests.md`.
-- A schema change spans schemas, carta-frontend and carta-backend. The schemas commit must be on
-  GitHub before the submodules of both point at it. A backend with older schemas can reject a
-  workspace that has the new fields.
+- A schema change spans schemas, carta-frontend, carta-backend and carta-controller. The schemas
+  commit must be on GitHub before the submodules point at it. A backend or a controller with older
+  schemas can reject a workspace that has the new fields.
+- A saved workspace goes to one of three places: the backend (files under `~/.carta/config`), the
+  controller (MongoDB), or the browser's local storage. The controller limits the size of a
+  request, and local storage limits the total size. The backend and the controller each check the
+  schema. See `carta-tools/agent-workspace/repos/carta-controller.md`.
+- A change to sign-in, tokens or the scripting proxy of carta-controller also touches carta-python.
+  See `carta-tools/agent-workspace/repos/carta-controller.md`.

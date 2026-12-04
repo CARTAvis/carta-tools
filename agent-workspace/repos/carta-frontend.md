@@ -32,6 +32,14 @@
   same thing and gets the same results from it. When a change adds session state, or a preference
   that changes what the user makes next, decide how a workspace saves and restores it. Declare the
   new fields in the workspace schema in `schemas/`, and test the save and the restore.
+- **Where workspaces go.** `ApiService` saves user data through the server's `/api/database` when
+  the runtime config from `/config` has an `apiAddress`. It saves it in the browser's local storage
+  when the runtime config has none. The server is the backend, or the controller when a controller
+  serves the frontend. Under `npm start` there is no `/config`, so saves go to local storage, and
+  no server checks them. A change that makes a workspace larger, or changes what it saves, must work
+  with all three: the controller limits the size of a request, the backend and the controller check
+  the schema, and local storage holds about 5 MB for each site, for all saved workspaces together.
+  See `carta-tools/agent-workspace/repos/carta-controller.md`.
 - **Scripting.** carta-python drives the frontend through `AppStore` and its enums.
   `npm run check-python-api` and `npm run check-python-enum` check a carta-python manifest
   against them: `npm run check-python-api -- --manifest FILE`. carta-python does not keep the manifest on its default branch
