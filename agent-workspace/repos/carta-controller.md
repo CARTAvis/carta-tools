@@ -44,6 +44,18 @@ serves the frontend. It also keeps each user's preferences, layouts, snippets an
   `schemas`, and in `CartaServerConfig` in `src/types.ts`. The schema allows no unknown top-level
   field. The controller skips a file in `config.d` that the schema does not accept, and it exits
   when the merged config is not valid.
+- **Scripting and carta-python.** carta-python signs in to a controller and sends its calls
+  through it. It reads `tokenRefreshAddress` and `apiAddress` from `/config`, keeps the
+  `Refresh-Token` cookie, and posts `{"scripting": true}` to the refresh address
+  (`/api/auth/refresh` by default) to get a scripting token. On a controller with local
+  authentication it can also sign in at `/api/auth/login`. It posts its calls to
+  `/api/scripting/action`. `/api/scripting/*` accepts only a scripting token, starts the user's
+  backend if it is not running, and passes the request on to it. `scriptingAccess` in the config
+  decides whether the local and Google refresh handlers give scripting tokens, and
+  `scriptingTokenAge` sets how long they last. carta-python reads `access_token`, `expires_in` and
+  `username` from the refresh response, and recognizes the message "Scripting access not enabled".
+  A change to these paths, the cookie, the refresh response or the refusal messages must be checked
+  against `carta/auth.py` and `carta/protocol.py` of carta-python.
 
 ## Done
 

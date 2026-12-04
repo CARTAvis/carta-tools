@@ -96,3 +96,5 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   controller (MongoDB), or the browser's local storage. The controller limits the size of a
   request, and local storage limits the total size. The backend and the controller each check the
   schema. See `carta-tools/agent-workspace/repos/carta-controller.md`.
+- A change to sign-in, tokens or the scripting proxy of carta-controller also touches carta-python.
+  See `carta-tools/agent-workspace/repos/carta-controller.md`.
