@@ -10,6 +10,24 @@
 - Branches with Zarr support also need carta-zarr, which has no package yet. Build and install it,
   and pass its prefix to CMake. The branch's `CMakeLists.txt` names the version it needs.
 - Fetch the submodules with `git submodule update --init`, not `--recursive`.
+- In a new worktree, the update clones each submodule again and downloads the Git LFS files of
+  `test/data` (about 160 MB). This can take more than ten minutes. To avoid that, first copy the
+  submodule repositories of another worktree of the same clone. `cp -c` (macOS) or
+  `cp --reflink=auto` (Linux) makes copy-on-write copies, so the copy takes seconds and almost no
+  disk:
+  ```
+  src=$(git -C <other worktree> rev-parse --git-dir)/modules
+  dst=$(git rev-parse --git-dir)/modules
+  for m in $(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | sed -E 's/^submodule\.(.*)\.path .*/\1/'); do
+      mkdir -p "$dst/$(dirname "$m")" && cp -cR "$src/$m" "$dst/$m"
+  done
+  git submodule update --init
+  ```
+  The update then fetches only the commits and LFS files that the copy lacks.
+  - Copy from a worktree that has fetched the LFS files, such as one that ran the unit tests. The
+    main clone's own `.git/modules` may have none.
+  - Copy, do not link. A linked submodule shares its checkout with the other worktree.
+  - `--reference` does not work here, because most submodules are shallow clones.
 - On macOS, `brew install` of another tool, such as fits2idia, can upgrade a library that the
   backend links to, such as HDF5. `carta-tools/agent-workspace/guides/local-stack.md` says what to
   rebuild then.
