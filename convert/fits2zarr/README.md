@@ -120,6 +120,9 @@ Blocks larger than about 16 MiB gain nothing, because writing is limited by comp
 | 1.1.0 | 1.3.1 | 0.0.3 | 0.5.0 and later; CI reads it with 0.5.0 |
 | 1.0.0 | 1.3.0 | 0.0.2 | 0.2.0 and later; CI reads it with 0.4.0 |
 
+The XRADIO column gives the version on PyPI, which `converted_by` records. XRADIO 1.3.1 on PyPI is the
+tag `v1.3.2` on GitHub, which has no `v1.3.1`.
+
 fits2zarr checks that the store names the schema in this table before it renames it.
 
 The XRADIO image schema still changes as XRADIO develops. A new XRADIO, and so a new schema, raises
