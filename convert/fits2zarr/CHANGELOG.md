@@ -6,7 +6,7 @@ and fits2zarr adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 tagged `fits2zarr-v<version>`. A new XRADIO image schema raises the minor version. The major
 version rises only when a command line that worked before stops working.
 
-## [1.1.0] - Unreleased
+## [1.1.0] - 2026-12-08
 
 ### Changed
 * fits2zarr uses XRADIO 1.3.1, which writes image schema 0.0.3. carta-zarr reads schema 0.0.3 from
