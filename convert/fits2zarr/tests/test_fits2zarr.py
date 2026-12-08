@@ -370,6 +370,35 @@ def test_keeps_whole_chunks_when_the_frequency_axis_is_reversed(tmp_path, monkey
     assert "channel 0 of the store is the last channel" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("reversed_blocks", [False, True])
+def test_frequency_reversed_skips_a_variable_that_is_not_read_in_blocks(monkeypatch, reversed_blocks):
+    import dask.array
+    import xarray
+    import xradio.image
+
+    channels = 10
+    blocks = (1, channels - 1) if reversed_blocks else (channels - 1, 1)
+    xds = xarray.Dataset(
+        {
+            "BEAM_FIT_PARAMS_SKY": (("frequency",), np.zeros(channels)),
+            "SKY": (("frequency",), dask.array.zeros(channels, chunks=(blocks,))),
+        }
+    )
+    monkeypatch.setattr(xradio.image, "open_image", lambda *arguments, **options: xds)
+    assert fits2zarr.frequency_reversed(Path("unused.fits"), channels) == reversed_blocks
+
+
+@pytest.mark.parametrize("step", [1e6, -1e6], ids=["increasing", "decreasing"])
+def test_says_nothing_about_the_channels_of_a_two_channel_cube(tmp_path, capsys, step):
+    # The blocks of 2 channels are 1 channel each either way, so the reversal cannot be told.
+    data = write_fits(tmp_path / "cube.fits", cube(8, (1, 2, 48, 64)))
+    with fits.open(tmp_path / "cube.fits", mode="update") as hdul:
+        hdul[0].header["CDELT3"] = step
+    run(tmp_path / "cube.fits")
+    np.testing.assert_array_equal(sky(tmp_path / "cube.img.zarr"), data if step > 0 else data[:, ::-1])
+    assert "last channel" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "spectral, cards, reversed_by_xradio",
     [
@@ -473,3 +502,20 @@ def test_carta_zarr_reads_the_pixels(tmp_path, flag):
     # carta-zarr-bench writes polarization, frequency, m, l.
     stored = np.frombuffer(pixels, dtype=np.float32).reshape(1, 8, 48, 64)
     np.testing.assert_array_equal(stored, expected)
+
+
+@needs_bench
+def test_carta_zarr_reads_a_reversed_cube(tmp_path):
+    data = cube(9, (1, 10, 48, 64))
+    data[0, 2, 0:5, 0:5] = np.nan
+    expected = write_fits(tmp_path / "cube.fits", data)
+    with fits.open(tmp_path / "cube.fits", mode="update") as hdul:
+        hdul[0].header["CDELT3"] = -1e6
+    run(tmp_path / "cube.fits", "--chunks", "0,4,0,32,16", "--compute-mask")
+    store = str(tmp_path / "cube.img.zarr")
+
+    probe = json.loads(subprocess.run([BENCH, "probe", store], capture_output=True, text=True, check=True).stdout)
+    assert probe["ok"] and probe["image"]["has_pixel_mask"] and not probe["image"]["diagnostics"]
+    pixels = subprocess.run([BENCH, "pixels", store, "--channels", "0:10"], capture_output=True, check=True).stdout
+    stored = np.frombuffer(pixels, dtype=np.float32).reshape(1, 10, 48, 64)
+    np.testing.assert_array_equal(stored, expected[:, ::-1])

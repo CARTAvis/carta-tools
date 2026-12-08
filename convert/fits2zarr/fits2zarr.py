@@ -195,7 +195,8 @@ def frequency_reversed(source: Path, channels: int) -> bool:
     from xradio.image import open_image
 
     xds = open_image(str(source), chunks={"frequency": channels - 1}, do_sky_coords=False, compute_mask=False)
-    image = next(variable for variable in xds.data_vars.values() if "frequency" in variable.dims)
+    # Only the pixels are read in blocks. A beam table, for one, has a frequency axis and no blocks.
+    image = next(variable for variable in xds.data_vars.values() if "frequency" in variable.chunksizes)
     return image.chunksizes["frequency"][0] == 1
 
 
@@ -367,8 +368,7 @@ def plan(args: argparse.Namespace) -> Plan:
         check_replaceable(output, args.overwrite)
 
     lengths = image_lengths(source)
-    header = fits.getheader(source, 0)
-    itemsize = check_header(header)
+    itemsize = check_header(fits.getheader(source, 0))
     reversed_frequency = frequency_reversed(source, lengths["frequency"])
     # A chunk longer than its axis is kept as given. 0 is the whole axis.
     chunks = {dim: value or lengths[dim] for dim, value in args.chunks.items()}
