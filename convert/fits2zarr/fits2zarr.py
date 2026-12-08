@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#   "xradio[zarr]==1.3.0",
+#   "xradio[zarr]==1.3.1",
 #   "astropy==8.0.3",
 #   "dask==2026.11.0",
 #   "zarr==3.4.2",
@@ -17,13 +17,15 @@
 # Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Convert a FITS image to an XRADIO image Zarr store (schema 0.0.2) with XRADIO's open_image and
+"""Convert a FITS image to an XRADIO image Zarr store (schema 0.0.3) with XRADIO's open_image and
 write_image.
 
 XRADIO writes the chunks, shards and compressor asked for. This script chooses the blocks that the
 FITS file is read in. Each block holds whole rows of l, because a FITS file is row-major. Along every
 other axis a block holds a whole number of output chunks (or shards), so that XRADIO does not rechunk.
-See README.md for the measurements behind these choices.
+XRADIO writes the frequency axis increasing, and reverses a decreasing one. The blocks then start at
+the end of that axis, so that they still hold whole chunks once reversed. See README.md for the
+measurements behind these choices.
 """
 
 from __future__ import annotations
@@ -41,8 +43,8 @@ from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.0.0"
-SCHEMA_VERSION = "0.0.2"
+VERSION = "1.1.0"
+SCHEMA_VERSION = "0.0.3"
 
 DIMS = ("time", "frequency", "polarization", "l", "m")
 # l is always read in whole rows, so a read block is given along the other axes only.
@@ -174,10 +176,28 @@ def image_lengths(source: Path) -> dict[str, int]:
     from xradio.image import open_image
 
     try:
-        xds = open_image(str(source), do_sky_coords=False)
+        # Without compute_mask=False, open_image reads every pixel to look for NaN.
+        xds = open_image(str(source), do_sky_coords=False, compute_mask=False)
     except Exception as error:
         raise SystemExit(f"XRADIO cannot convert {source}: {error}") from error
     return {dim: xds.sizes[dim] for dim in DIMS}
+
+
+def frequency_reversed(source: Path, channels: int) -> bool:
+    """Returns whether XRADIO reverses the frequency axis, because the frequency decreases along it in
+    the FITS file. With 2 channels this cannot be told, and the answer is False.
+
+    XRADIO reverses the axis after it splits the file into blocks. Blocks of n - 1 and 1 channels
+    therefore come out as 1 and n - 1 when the axis is reversed. Reads no pixels.
+    """
+    if channels < 3:
+        return False
+    from xradio.image import open_image
+
+    xds = open_image(str(source), chunks={"frequency": channels - 1}, do_sky_coords=False, compute_mask=False)
+    # Only the pixels are read in blocks. A beam table, for one, has a frequency axis and no blocks.
+    image = next(variable for variable in xds.data_vars.values() if "frequency" in variable.chunksizes)
+    return image.chunksizes["frequency"][0] == 1
 
 
 def resolve(given: dict[str, int], lengths: dict[str, int]) -> dict[str, int]:
@@ -312,6 +332,16 @@ class Plan:
     read: dict[str, int]
     workers: int
     compressor: Any
+    reversed_frequency: bool = False
+
+    def open_chunks(self) -> dict[str, Any]:
+        """Returns the chunks to open the FITS file with, which give the read blocks once XRADIO has
+        reversed a decreasing frequency axis. The short block then comes last in the store."""
+        chunks: dict[str, Any] = dict(self.read)
+        length, block = self.lengths["frequency"], self.read["frequency"]
+        if self.reversed_frequency and length % block:
+            chunks["frequency"] = (length % block,) + (block,) * (length // block)
+        return chunks
 
     def summary(self) -> str:
         blocks = math.prod(math.ceil(self.lengths[dim] / self.read[dim]) for dim in READ_DIMS)
@@ -339,6 +369,7 @@ def plan(args: argparse.Namespace) -> Plan:
 
     lengths = image_lengths(source)
     itemsize = check_header(fits.getheader(source, 0))
+    reversed_frequency = frequency_reversed(source, lengths["frequency"])
     # A chunk longer than its axis is kept as given. 0 is the whole axis.
     chunks = {dim: value or lengths[dim] for dim, value in args.chunks.items()}
     shards = None if args.shards is None else resolve_shards(args.shards, chunks, lengths)
@@ -355,7 +386,7 @@ def plan(args: argparse.Namespace) -> Plan:
             if read[dim] % unit and read[dim] != lengths[dim]:
                 kind = "shards" if shards else "chunks"
                 raise SystemExit(f"the read block along {dim} ({read[dim]}) is not a whole number of {kind} ({unit})")
-    return Plan(source, output, lengths, itemsize, chunks, shards, read, workers, compressor)
+    return Plan(source, output, lengths, itemsize, chunks, shards, read, workers, compressor, reversed_frequency)
 
 
 def write_store(xds, plan: Plan, overwrite: bool, progress: bool, converted_by: dict[str, str]) -> None:
@@ -404,13 +435,22 @@ def main(argv: list[str] | None = None) -> None:
     the_plan = plan(args)
     print(version_line(), file=sys.stderr)
     print(the_plan.summary(), file=sys.stderr)
+    if the_plan.reversed_frequency:
+        print(
+            "the frequency decreases along the FITS spectral axis. XRADIO writes it increasing, so channel 0 of "
+            "the store is the last channel of the FITS file.",
+            file=sys.stderr,
+        )
     if args.dry_run:
         return
 
     from xradio.image import open_image
 
     xds = open_image(
-        str(the_plan.source), chunks=the_plan.read, compute_mask=args.compute_mask, do_sky_coords=args.sky_coords
+        str(the_plan.source),
+        chunks=the_plan.open_chunks(),
+        compute_mask=args.compute_mask,
+        do_sky_coords=args.sky_coords,
     )
     # Record what wrote the store, so that a store can be traced to the converter that made it.
     converted_by = {"tool": "fits2zarr", "version": VERSION, "xradio": package_version("xradio")}
