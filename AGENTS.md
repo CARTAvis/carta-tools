@@ -36,8 +36,7 @@ you add a tool. The three kinds so far:
 - fits2zarr always names its output `*.img.zarr`, and refuses an output named `*.zarr` without
   `.img`.
 - fits2zarr's CI reads its output with `carta-zarr-bench` built from the carta-zarr ref in
-  `CARTA_ZARR_REF`. Until carta-zarr tags 0.5.0, it is a commit of carta-zarr pull request 83.
-  Raise it together with the carta-zarr version the tools target.
+  `CARTA_ZARR_REF`. Raise that tag together with the carta-zarr version the tools target.
 - zarr-chunk-advisor's measured presets and spectrum factors are fitted to carta-zarr's
   `docs/measurements/chunk-size/medians.csv`. A new measurement means fitting them again and
   updating the numbers in its README.

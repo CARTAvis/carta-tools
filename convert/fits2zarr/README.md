@@ -117,7 +117,7 @@ Blocks larger than about 16 MiB gain nothing, because writing is limited by comp
 
 | fits2zarr | XRADIO | Schema written | carta-zarr that reads it |
 |---|---|---|---|
-| 1.1.0 | 1.3.1 | 0.0.3 | 0.5.0 and later |
+| 1.1.0 | 1.3.1 | 0.0.3 | 0.5.0 and later; CI reads it with 0.5.0 |
 | 1.0.0 | 1.3.0 | 0.0.2 | 0.2.0 and later; CI reads it with 0.4.0 |
 
 fits2zarr checks that the store names the schema in this table before it renames it.

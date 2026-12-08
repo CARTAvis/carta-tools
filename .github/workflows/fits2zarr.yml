@@ -32,8 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # carta-zarr pull request 83, the first to read schema 0.0.3. Use v0.5.0 once it is tagged.
-      CARTA_ZARR_REF: 228d8532628f25c51fe7302e0bc43dbab7604029
+      CARTA_ZARR_REF: v0.5.0
     steps:
       - uses: actions/checkout@v4
 
