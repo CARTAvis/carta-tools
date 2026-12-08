@@ -124,8 +124,8 @@ fits2zarr checks that the store names the schema in this table before it renames
 
 The XRADIO image schema still changes as XRADIO develops. A new XRADIO, and so a new schema, raises
 the minor version of fits2zarr and adds a row to this table. The major version rises only when a
-command line that worked before stops working. carta-zarr 0.5.0 and later read every schema from
-0.0.2 on, including one later than they are tested with.
+command line that worked before stops working. carta-zarr 0.5.0 and later read every schema version
+a store names, and say when it is not one they are tested with.
 
 ## Tests
 
