@@ -44,7 +44,7 @@ The store records the converter that wrote it, in the `converted_by` attribute o
 `zarr.json`:
 
 ```json
-"converted_by": {"tool": "fits2zarr", "version": "1.0.0", "xradio": "1.3.0"}
+"converted_by": {"tool": "fits2zarr", "version": "1.1.0", "xradio": "1.3.1"}
 ```
 
 XRADIO and carta-zarr ignore this attribute.
@@ -58,7 +58,7 @@ the hidden directory, which the next run for the same output removes.
 ### What it converts
 
 fits2zarr converts what XRADIO's FITS reader converts. Before it reads any pixels, it opens the image
-with XRADIO and stops with XRADIO's message if XRADIO refuses it. XRADIO 1.3.0 refuses, for example:
+with XRADIO and stops with XRADIO's message if XRADIO refuses it. XRADIO 1.3.1 refuses, for example:
 
 - celestial axes other than RA and DEC, such as GLON and GLAT;
 - spectral axes other than FREQ, VRAD, VOPT and FELO;
@@ -68,6 +68,18 @@ fits2zarr also needs RA as the first axis, because it reads whole rows of that a
 
 The pixels keep their FITS type: a 32-bit float image stays float32, a 64-bit one stays float64, and
 an unscaled 16-bit integer image stays int16.
+
+### Channel order
+
+XRADIO writes the frequency axis increasing. When the frequency decreases along the FITS spectral
+axis, XRADIO reverses the channels. This happens when CDELT of a FREQ axis is negative, or when the
+velocity increases along a VRAD, VOPT or FELO axis. Channel 0 of the store is then the last channel
+of the FITS file, and fits2zarr says so when it runs. For a cube of 2 channels, fits2zarr cannot
+tell without reading pixels, so it says nothing. Each channel keeps its frequency, so CARTA shows the
+same spectrum. Only the channel numbers differ.
+
+The read blocks then start at the end of the spectral axis. Once reversed, they still hold whole
+output chunks, so that `write_image` does not rechunk.
 
 ### Sky coordinates
 
@@ -105,9 +117,15 @@ Blocks larger than about 16 MiB gain nothing, because writing is limited by comp
 
 | fits2zarr | XRADIO | Schema written | carta-zarr that reads it |
 |---|---|---|---|
+| 1.1.0 | 1.3.1 | 0.0.3 | 0.5.0 and later |
 | 1.0.0 | 1.3.0 | 0.0.2 | 0.2.0 and later; CI reads it with 0.4.0 |
 
-fits2zarr checks that the store names schema 0.0.2 before it renames it.
+fits2zarr checks that the store names the schema in this table before it renames it.
+
+The XRADIO image schema still changes as XRADIO develops. A new XRADIO, and so a new schema, raises
+the minor version of fits2zarr and adds a row to this table. The major version rises only when a
+command line that worked before stops working. carta-zarr 0.5.0 and later read every schema from
+0.0.2 on, including one later than they are tested with.
 
 ## Tests
 

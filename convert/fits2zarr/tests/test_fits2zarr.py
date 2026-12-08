@@ -266,7 +266,7 @@ def test_converts_a_cube_in_the_chunks_asked_for(tmp_path):
 
     store = tmp_path / "cube.img.zarr"
     attributes = node(store)["attributes"]
-    assert attributes["schema_version"] == "0.0.2"
+    assert attributes["schema_version"] == fits2zarr.SCHEMA_VERSION
     assert attributes["converted_by"] == {
         "tool": "fits2zarr",
         "version": fits2zarr.VERSION,
@@ -337,10 +337,73 @@ def test_converts_other_layouts(tmp_path, shape, stokes_first):
         np.testing.assert_array_equal(stored, data.transpose(1, 0, 2, 3) if stokes_first else data)
 
 
-def test_converts_a_velocity_axis(tmp_path):
+def test_converts_a_velocity_axis_with_the_frequency_increasing(tmp_path, capsys):
+    # The radio velocity increases, so the frequency decreases and XRADIO reverses the channels.
     expected = write_fits(tmp_path / "vrad.fits", cube(3), spectral="VRAD")
     run(tmp_path / "vrad.fits")
-    np.testing.assert_array_equal(sky(tmp_path / "vrad.img.zarr"), expected)
+    np.testing.assert_array_equal(sky(tmp_path / "vrad.img.zarr"), expected[:, ::-1])
+    assert "channel 0 of the store is the last channel" in capsys.readouterr().err
+
+
+def test_keeps_whole_chunks_when_the_frequency_axis_is_reversed(tmp_path, monkeypatch, capsys):
+    import xradio.image
+
+    data = cube(5, (1, 10, 48, 64))
+    expected = write_fits(tmp_path / "cube.fits", data)
+    with fits.open(tmp_path / "cube.fits", mode="update") as hdul:
+        hdul[0].header["CDELT3"] = -1e6
+    written_chunks = []
+    write_image = xradio.image.write_image
+
+    def recording_write_image(xds, *arguments, **options):
+        written_chunks.append(xds["SKY"].chunksizes["frequency"])
+        return write_image(xds, *arguments, **options)
+
+    monkeypatch.setattr(xradio.image, "write_image", recording_write_image)
+    run(tmp_path / "cube.fits", "--chunks", "0,4,0,0,0", "--read-chunks", "0,4,0,0")
+    # Read blocks of 2, 4 and 4 channels from the FITS file come out as 4, 4 and 2 once reversed.
+    assert written_chunks == [(4, 4, 2)]
+    np.testing.assert_array_equal(sky(tmp_path / "cube.img.zarr"), expected[:, ::-1])
+    # FITS channel i is at 1000 - i MHz. Store channel 0 is FITS channel 9.
+    frequencies = xradio.image.open_image(str(tmp_path / "cube.img.zarr")).frequency.values
+    np.testing.assert_allclose(frequencies, 1e9 - 1e6 * np.arange(10)[::-1])
+    assert "channel 0 of the store is the last channel" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "spectral, cards, reversed_by_xradio",
+    [
+        ("FREQ", {"CDELT3": 1e6}, False),
+        ("FREQ", {"CDELT3": -1e6}, True),
+        # XRADIO ignores the PC term of the spectral axis.
+        ("FREQ", {"CDELT3": -1e6, "PC3_3": -1.0}, True),
+        ("VOPT", {"CDELT3": -1e3}, False),
+        ("VOPT", {"CDELT3": 1e3, "CUNIT3": "M/S"}, True),
+    ],
+)
+def test_says_when_xradio_reverses_the_channels(tmp_path, capsys, spectral, cards, reversed_by_xradio):
+    data = write_fits(tmp_path / "cube.fits", cube(6, (1, 3, 48, 64)), spectral=spectral)
+    with fits.open(tmp_path / "cube.fits", mode="update") as hdul:
+        hdul[0].header.update(cards)
+    run(tmp_path / "cube.fits")
+    assert np.array_equal(sky(tmp_path / "cube.img.zarr"), data[:, ::-1] if reversed_by_xradio else data)
+    assert ("channel 0 of the store is the last channel" in capsys.readouterr().err) == reversed_by_xradio
+
+
+def test_plan_does_not_ask_xradio_to_scan_the_pixels(tmp_path, monkeypatch):
+    import xradio.image
+
+    write_fits(tmp_path / "cube.fits", cube())
+    options = []
+    open_image = xradio.image.open_image
+
+    def recording_open_image(*arguments, **given):
+        options.append(given)
+        return open_image(*arguments, **given)
+
+    monkeypatch.setattr(xradio.image, "open_image", recording_open_image)
+    run(tmp_path / "cube.fits", "--dry-run")
+    assert options and all(given.get("compute_mask") is False for given in options)
 
 
 def test_writes_sky_coordinates_only_when_asked(tmp_path):
@@ -403,7 +466,7 @@ def test_carta_zarr_reads_the_pixels(tmp_path, flag):
     store = str(tmp_path / "cube.img.zarr")
 
     probe = json.loads(subprocess.run([BENCH, "probe", store], capture_output=True, text=True, check=True).stdout)
-    assert probe["ok"] and probe["schema"]["version"] == "0.0.2"
+    assert probe["ok"] and probe["schema"]["version"] == fits2zarr.SCHEMA_VERSION
     assert probe["image"]["has_pixel_mask"] == flag
 
     pixels = subprocess.run([BENCH, "pixels", store, "--channels", "0:8"], capture_output=True, check=True).stdout

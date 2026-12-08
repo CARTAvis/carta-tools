@@ -3,8 +3,8 @@
 # Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Tests fits2zarr with its locked versions, and reads the converted stores through a carta-zarr
-# release, as carta-backend does. Runs only when fits2zarr or this workflow changes.
+# Tests fits2zarr with its locked versions, and reads the converted stores through carta-zarr, as
+# carta-backend does. Runs only when fits2zarr or this workflow changes.
 name: fits2zarr
 
 on:
@@ -32,7 +32,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      CARTA_ZARR_REF: v0.4.0
+      # carta-zarr pull request 83, the first to read schema 0.0.3. Use v0.5.0 once it is tagged.
+      CARTA_ZARR_REF: 228d8532628f25c51fe7302e0bc43dbab7604029
     steps:
       - uses: actions/checkout@v4
 
