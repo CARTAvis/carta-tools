@@ -41,8 +41,9 @@
   `git lfs pull` in `test/data`. CMake copies `test/data` into the build folder when it configures.
   Run CMake again after the LFS files arrive or change.
 - Run the unit tests with `./carta_backend_tests` in `build/test`, as CI does.
-- A change in how the backend answers an ICD message also needs an ICD-RxJS test. See
-  `carta-tools/agent-workspace/guides/backend-icd-tests.md`.
+- A change that adds a message, uses a message in a new way, or adds or changes a message flow
+  also needs an ICD-RxJS test. Any other backend change can still break existing ICD-RxJS tests.
+  See `carta-tools/agent-workspace/guides/backend-icd-tests.md`.
 
 ## Code
 
