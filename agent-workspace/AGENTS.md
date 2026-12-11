@@ -72,7 +72,9 @@ Paths are relative to this folder. Read the doc that matches the task before sta
   repositories the default branch is `dev`.
 - Write code, commits, issues and pull requests in English.
 - A new feature or a bug fix comes with tests that show it works: unit tests, an ICD-RxJS test
-  when the backend answers a message differently, and a carta_e2e_lite test when a user can see it.
+  when the change adds a message, uses a message in a new way, or adds or changes a message flow,
+  and a carta_e2e_lite test when a user can see it. A fix that only changes the values in a message
+  needs no ICD-RxJS test.
 - Each new test fails on the baseline build (the commit the change branches from), for the reason
   that the change addresses. It passes on the change, twice in a row.
 - To check that a new test fails on the baseline, you can revert only the code change in the same
