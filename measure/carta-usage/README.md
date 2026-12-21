@@ -15,16 +15,20 @@ Keep `carta-usage.py.lock` next to the script.
 
 ### Record one run
 
-Start a backend, run a scenario, and stop the backend at the end:
+Start a backend, run a scenario, and stop the backend at the end. The scenario here is the ICD-RxJS test
+in [Scenarios](#scenarios), so run it in an ICD-RxJS checkout that is set up as its README says. Tell the
+test the port of the backend and the folder of the image, which is `<images>/large_16384.fits` here:
 
 ```bash
-uv run carta-usage.py record -o run.csv \
+cd ICD-RxJS
+export CARTA_USAGE_SERVER=ws://127.0.0.1:3112 CARTA_USAGE_DIRECTORY=.
+uv run ../carta-tools/measure/carta-usage/carta-usage.py record -o run.csv \
     --launch "carta_backend <images> --top_level_folder <images> --debug_no_auth --no_frontend --no_database --no_log --no_user_config --port 3112" \
     --port 3112 \
     -- npx rstest run src/performance/USAGE_REGION_STATS.test.ts
 ```
 
-Everything after `--` is the scenario. Without `--launch`, carta-usage records a process that runs
+Everything after `--` is the scenario. It runs in the current folder, with the environment of carta-usage. Without `--launch`, carta-usage records a process that runs
 already: give `--pid`, or `--port` to find the process that listens on it. Without a scenario,
 it records until the process ends, `--duration` passes or you press Ctrl-C:
 
@@ -109,9 +113,11 @@ and one of their steps with the time, the CPU time and the MiB read:
 `compare` runs the scenario several times on each build, alternately, so that a slow drift of the
 machine falls on both. Before each run it starts that build's backend, and after it, it stops it.
 
+As for `record`, run it in the ICD-RxJS checkout, with `CARTA_USAGE_SERVER` and `CARTA_USAGE_DIRECTORY` set:
+
 ```bash
-uv run carta-usage.py compare --runs 3 --port 3112 -o compare/ \
-    --image large_16384.fits --cache cold \
+uv run ../carta-tools/measure/carta-usage/carta-usage.py compare --runs 3 --port 3112 -o compare/ \
+    --image <images>/large_16384.fits --cache cold \
     --baseline "baseline/build/carta_backend <images> ... --port 3112" \
     --change "change/build/carta_backend <images> ... --port 3112" \
     -- npx rstest run src/performance/USAGE_REGION_STATS.test.ts
@@ -187,10 +193,16 @@ needs little memory. 16384 × 16384 pixels take 1 GiB.
 
 ## Scenarios
 
-ICD-RxJS `src/performance/USAGE_REGION_STATS.test.ts` repeats a user's steps on a large image:
-statistics of the whole image, of a region over 90% of it, of the region moved, then removing the
-region and closing the image. It marks each step. Its comment lists its settings, such as
-`CARTA_USAGE_EXTRA_STATS=1` for the robust statistics and `CARTA_USAGE_SERVER` for the port.
+ICD-RxJS `src/performance/USAGE_REGION_STATS.test.ts` repeats a user's steps on a large image: open
+it, statistics of the whole image, of a region over 90% of it, of the region moved, then removing the
+region and closing the image. It marks each step. Its comment lists its settings:
+
+| Setting | Default |
+|---|---|
+| `CARTA_USAGE_SERVER` | `serverURL0` in the checkout's `src/test/config.json`, such as `ws://127.0.0.1:3002`. Set it to the port of `--launch`. |
+| `CARTA_USAGE_DIRECTORY` | The image's folder under the backend's base folder: `path.performance` in `config.json`, `set_QA_performance`. Give `.` for an image in the base folder. |
+| `CARTA_USAGE_FILE` | `large_16384.fits`, from `make-image`. |
+| `CARTA_USAGE_EXTRA_STATS` | Unset. `1` also asks for the robust statistics: Median, MedAbsDevMed, Quartile, Q1 and Q3. |
 
 ## Notes
 
