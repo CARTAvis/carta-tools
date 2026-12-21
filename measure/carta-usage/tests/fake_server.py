@@ -28,7 +28,10 @@ if args.read:
     # The lines of a CARTA backend with --log_protocol_messages, --log_performance and --verbosity 5
     now = f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S.%f}"[:-3]
     print(f"[{now}Z] [CARTA] [debug] [protocol] <== OPEN_FILE")
-    print(f"[{now}Z] [debug] [performance] Load 8x8 image Z 0 pol. 0 to cache in 12.500 ms at 5.1 MPix/s", flush=True)
+    print(
+        f"[{now}Z] [debug] [performance] Load 2048x2048 image Z 0 pol. 0 to cache in 12.500 ms at 335.5 MPix/s",
+        flush=True,
+    )
 while True:
     if args.read:
         with open(args.read, "rb", buffering=0) as file:

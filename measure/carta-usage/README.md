@@ -91,7 +91,8 @@ Markdown table:
 | Start, peak and end memory | The resident memory (RSS) of the process and its children, at the first sample, at its highest and at the last sample. |
 | Read from disk | What the system fetched from the disk for the process. A file in the page cache adds nothing. |
 | Read in all | Linux only: what the process asked for with read calls, with what came from the page cache and from sockets, but without memory-mapped files. |
-| Plane load | With `--launch` and a backend that runs with `--log_performance --verbosity 5`: the median time to load a plane into the image cache. |
+| Plane load speed | With `--launch` and a backend that runs with `--log_performance --verbosity 5`: the median speed of loading a plane into the image cache, counted as float32 pixels. |
+| Of a plain read's speed | The speed above in percent of a plain read of as many bytes of `--image`: from the disk if the image was not in the page cache before the run, from the page cache if it was. |
 
 ### Compare two builds
 
@@ -112,7 +113,7 @@ It writes to a new folder:
 |---|---|
 | `summary.json` | For each figure: both medians, the difference, the lowest and highest value of each build, and `larger_than_spread`. Also the runs left out, and why. |
 | `comparison.md` | The same as a Markdown table, for a pull request. |
-| `comparison.png` | All runs of both builds: the first run of each as a thick line. |
+| `comparison.png` | All runs of both builds, the one nearest to the median time as a thick line, and the speed of loading a plane. |
 | `baseline-1.csv`, `change-1.csv`, ... | The samples of each run. |
 | `baseline-1.log`, `baseline-1.scenario.log`, ... | The output of the backend and of the scenario. |
 
@@ -121,15 +122,19 @@ failed, or whose backend ended, is left out of the medians.
 
 ### Is there room to read faster?
 
-`read-speed` times a plain read of a file, from the disk and from the page cache:
+Start the backends with `--log_performance --verbosity 5` and give `--image`. After the runs, carta-usage
+times a plain read of one plane, from the disk and from the page cache. The chart then shows these speeds
+next to those of the backends, and the table gives the backend's speed in percent of the plain read: at
+100% there is no room left. Run once with `--cache cold` and once with `--cache warm`. If the percentage is
+low from the page cache too, the time goes to the work after the read, not to the disk.
+
+The plain read is a fair limit for uncompressed float32 FITS images. Compressed, chunked or other pixel
+types need another number of bytes for a plane, and an image that is a folder gets no plain read. To time
+one by hand:
 
 ```bash
 uv run carta-usage.py read-speed large_16384.fits --size 1024
 ```
-
-Give the size of one plane in MiB, and compare the result with "Plane load" of runs with `--cache cold`
-and with `--cache warm`. The plain read is the limit. Where the backend takes much longer from the page
-cache too, the time goes to the work after the read, not to the disk.
 
 "Read from disk" against the size of the image shows whether a backend reads more than it needs. It
 cannot show that a backend reads the same data again from the page cache. On Linux, "Read in all" can.

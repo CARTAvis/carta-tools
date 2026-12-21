@@ -138,20 +138,27 @@ def test_a_backend_that_ends_during_the_scenario_gives_code_2(tmp_path, by_pid):
 def test_a_signal_ends_compare_and_its_backend(tmp_path, sign):
     port = free_port()
     options = ["--baseline", server(port), "--change", server(port), "--port", str(port), "-o", str(tmp_path / "out")]
+    # A shell starts background jobs with SIGINT ignored, and the tool would inherit that.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
     tool = subprocess.Popen([sys.executable, str(SCRIPT), "compare", *options, *sleep(30)])
-    deadline = time.monotonic() + 30
-    while not carta_usage.port_is_open(port) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    time.sleep(1.5)
-    tool.send_signal(sign)
-    assert tool.wait(15) == (130 if sign == signal.SIGINT else 143)
+    signal.signal(signal.SIGINT, before)
+    try:
+        deadline = time.monotonic() + 30
+        while not carta_usage.port_is_open(port) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(1.5)
+        tool.send_signal(sign)
+        assert tool.wait(15) == (130 if sign == signal.SIGINT else 143)
+    finally:
+        tool.terminate()
+        tool.wait(15)
     assert not carta_usage.port_is_open(port)
     assert not (tmp_path / "out" / "comparison.md").exists()
 
 
 def test_a_run_survives_writing_and_reading(tmp_path):
     run = a_run("a run", start=1.5, command="npm test", status="failed", exit_code=3, scenario_end=1.25)
-    run.image_mib, run.cached, run.plane_load_ms = 256.0, 0.5, 12.5
+    run.image_mib, run.cached, run.load_speed, run.disk_speed, run.cache_speed = 256.0, 0.5, 1.5, 2.5, 3.5
     run.disk, run.marks = [0.5, 256], [(0.15, "region moved")]
     carta_usage.write_run(run, tmp_path / "run.csv")
     assert carta_usage.read_run(tmp_path / "run.csv") == run
@@ -189,6 +196,19 @@ def test_stop_ends_a_child_that_ignores_sigterm(tmp_path):
 def test_the_time_of_a_scenario_does_not_depend_on_the_interval():
     run = carta_usage.record(psutil.Process(), [sys.executable, "-c", "pass"], interval=2)
     assert run.scenario_end < 1 and len(run.times) == 1
+
+
+def test_the_limit_depends_on_the_cache_state():
+    run = a_run(load_speed=50, disk_speed=100, cache_speed=200)
+    shares = []
+    for run.cached in (0, 1, 0.5, None):
+        shares.append(carta_usage.figures(run)["load_share"])
+    assert shares == [50, 25, None, None]
+
+
+def test_the_thick_line_is_not_an_outlier():
+    runs = [a_run(str(end), scenario_end=end) for end in (13, 5, 6)]
+    assert carta_usage.typical_first(runs)[0].label == "6"
 
 
 def test_marks_of_the_same_second_keep_their_order(tmp_path):
@@ -271,9 +291,11 @@ def test_reads_and_messages_of_the_backend(tmp_path, capsys):
     assert carta_usage.main(options + scenario) == 0
     printed = json.loads(capsys.readouterr().out)
     run = carta_usage.read_run(output)
-    assert (run.image_mib, run.cached, run.plane_load_ms) == (32, 0, 12.5)
+    assert (run.image_mib, run.cached, run.load_speed) == (32, 0, 1280)  # 16 MiB in 12.5 ms
     assert [label for _, label in run.marks] == ["OPEN_FILE"] and 0 < run.marks[0][0] < 2
     assert printed["figures"]["disk_read"] == pytest.approx(run.disk[-1], abs=0.001)
+    assert run.disk_speed > 0 and run.cache_speed > 0
+    assert printed["figures"]["load_share"] == pytest.approx(100 * 1280 / run.disk_speed, rel=0.001)
     assert 32 <= run.disk[-1] < 40  # read from the disk once, and then from the page cache
     if sys.platform != "darwin":
         assert run.requested[-1] > 64  # but asked for over and over
@@ -302,6 +324,7 @@ def test_plot_and_summary(tmp_path, capsys):
     for name, memory in (("before", [100, 900, 900]), ("after", [100, 150, 120])):
         run = a_run(name, times=[0.5, 1, 1.5], cpu=[100, 400, 0], memory=memory, marks=[(0.7, "stats")])
         run.disk, run.requested, run.image_mib = [0, 8, 16], [0, 8, 32], 16
+        run.cached, run.load_speed, run.disk_speed, run.cache_speed = 0, 50, 100, 400
         paths.append(tmp_path / f"{name}.csv")
         carta_usage.write_run(run, paths[-1])
     image = tmp_path / "runs.png"
@@ -310,8 +333,8 @@ def test_plot_and_summary(tmp_path, capsys):
     capsys.readouterr()
     assert carta_usage.main(["summary", *map(str, paths)]) == 0
     printed = capsys.readouterr().out
-    assert "| before | 1.5 | 2.5 | 400 | 100 | 900 | 900 | 16 | 32 |" in printed
-    assert "| after | 1.5 | 2.5 | 400 | 100 | 150 | 120 | 16 | 32 |" in printed
+    assert "| before | 1.5 | 2.5 | 400 | 100 | 900 | 900 | 16 | 32 | 50 | 50 |" in printed
+    assert "| after | 1.5 | 2.5 | 400 | 100 | 150 | 120 | 16 | 32 | 50 | 50 |" in printed
 
 
 def test_make_image_writes_a_fits_cube(tmp_path):

@@ -20,6 +20,6 @@ are tagged `carta-usage-v<version>`.
 * `compare` runs a scenario several times on two builds, alternately, and reports the median of each
   figure, the difference, the spread between runs and whether the difference is larger, as a table, as
   JSON and as a chart. It leaves out failed runs.
-* `read-speed` times a plain read of a file from the disk and from the page cache, to compare with the
-  backend.
+* The speed at which the backend loads a plane, from its performance log, next to a plain read of as many
+  bytes, in the table, the JSON and the chart. `read-speed` times a plain read alone.
 * `make-image` writes a float32 FITS image of noise, of any size, to run a scenario on.

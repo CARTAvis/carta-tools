@@ -72,7 +72,11 @@ class Run:
     scenario_end: float | None = None
     image_mib: float | None = None
     cached: float | None = None  # the part of the image in the page cache before the run, 0 to 1
-    plane_load_ms: float | None = None  # median of the backend's performance log
+    # Speeds in MiB/s: of the backend loading a plane, a median from its performance log, and of a plain read
+    # of as many bytes of the image, from the disk and from the page cache.
+    load_speed: float | None = None
+    disk_speed: float | None = None
+    cache_speed: float | None = None
     times: list[float] = field(default_factory=list)
     cpu: list[float] = field(default_factory=list)
     memory: list[float] = field(default_factory=list)
@@ -294,11 +298,17 @@ def record(
     return run
 
 
+def plane_loads(text: str) -> list[tuple[int, float]]:
+    """The bytes, as the float32 pixels of the image cache, and the seconds of each plane that a log shows."""
+    found = re.findall(r"\[performance\] Load (\d+)x(\d+) .* to cache in ([\d.]+) ms", text)
+    return [(4 * int(width) * int(height), float(ms) / 1000) for width, height, ms in found if float(ms) > 0]
+
+
 def read_log(run: Run, log: Path, messages: list[str]) -> None:
-    """Takes the time to load a plane, and marks for some protocol messages, from the backend's output."""
+    """Takes the speed of loading a plane, and marks for some protocol messages, from the backend's output."""
     text = log.read_text(errors="replace")
-    loads = [float(ms) for ms in re.findall(r"\[performance\] Load .* to cache in ([\d.]+) ms", text)]
-    run.plane_load_ms = statistics.median(loads) if loads else None
+    loads = [plane / MIB / seconds for plane, seconds in plane_loads(text)]
+    run.load_speed = statistics.median(loads) if loads else None
     if not messages:
         return
     found = re.findall(r"^\[(\S+ [\d:.]+)Z\].*\[protocol\] (?:<==|==>) (\w+)", text, re.MULTILINE)
@@ -411,6 +421,37 @@ def check_cache(image: Path, cache: str, first: float = math.inf) -> None:
         raise CannotMeasure(f"{part:.0%} of {image} is in the page cache, with --cache {cache}")
 
 
+def plain_read(file: Path, cache: str, size: int | None = None, runs: int = 3) -> tuple[int, float]:
+    """Bytes and median seconds of reading a file, or its first bytes, from the disk or the page cache."""
+    seconds = []
+    for _ in range(runs):
+        drop_from_cache(file)
+        if cache == "warm":
+            read_file(file, size)
+        check_cache(file, cache, size or math.inf)
+        start = time.perf_counter()
+        done = read_file(file, size)
+        seconds.append(time.perf_counter() - start)
+    return done, statistics.median(seconds)
+
+
+def measure_limits(image: Path | None, runs: list[Run], logs: list[Path]) -> None:
+    """Sets the speeds of a plain read of one plane, 1 GiB at most, if the runs loaded one from a file."""
+    loads = [load for log in logs for load in plane_loads(log.read_text(errors="replace"))]
+    if image is None or not image.is_file() or not loads:
+        return
+    size = min(2**30, max(plane for plane, _ in loads))
+    try:
+        speeds = [
+            done / MIB / seconds for done, seconds in (plain_read(image, cache, size) for cache in ("cold", "warm"))
+        ]
+    except CannotMeasure as error:
+        warn(f"no speed of a plain read: {error}")
+        return
+    for run in runs:
+        run.disk_speed, run.cache_speed = speeds
+
+
 # ---------------------------------------------------------------------------------------------------
 # Files
 
@@ -430,7 +471,9 @@ CSV_FIELDS = {
     "scenario_end": float,
     "image_mib": float,
     "cached": float,
-    "plane_load_ms": float,
+    "load_speed": float,
+    "disk_speed": float,
+    "cache_speed": float,
 }
 
 
@@ -484,7 +527,8 @@ COLUMNS = {
     "end_memory": ("End memory (MiB)", "{:.0f}"),
     "disk_read": ("Read from disk (MiB)", "{:.0f}"),
     "requested_read": ("Read in all (MiB)", "{:.0f}"),
-    "plane_load": ("Plane load (ms)", "{:.1f}"),
+    "load_speed": ("Plane load speed (MiB/s)", "{:.0f}"),
+    "load_share": ("Of a plain read's speed (%)", "{:.0f}"),
 }
 
 
@@ -501,8 +545,16 @@ def figures(run: Run) -> dict[str, float | None]:
         "end_memory": run.memory[-1],
         "disk_read": run.disk[-1],
         "requested_read": run.requested[-1],
-        "plane_load": run.plane_load_ms,
+        "load_speed": run.load_speed,
+        "load_share": 100 * run.load_speed / limit(run) if run.load_speed and limit(run) else None,
     }
+
+
+def limit(run: Run) -> float | None:
+    """The speed of a plain read in the cache state that the run started from, if that state is clear."""
+    if run.cached is None or 0.01 < run.cached < 0.99:
+        return None
+    return run.disk_speed if run.cached <= 0.01 else run.cache_speed
 
 
 def median_figures(runs: list[Run]) -> dict[str, float | None]:
@@ -602,6 +654,12 @@ COLORS = ["#257de0", "#f47230", "#4a3aa7", "#1a9e74", "#b8860b", "#c2408f"]
 INK, MUTED, GRID = "#222222", "#6b6b6b", "#e6e6e6"
 
 
+def typical_first(runs: list[Run]) -> list[Run]:
+    """The runs, with the one whose time is nearest to the median time first."""
+    middle = median_figures(runs)["time"]
+    return sorted(runs, key=lambda run: abs(figures(run)["time"] - middle))
+
+
 def headline(runs: list[Run]) -> str:
     """The main figures of a build in one line."""
     values = median_figures(runs)
@@ -614,7 +672,9 @@ def footnote(groups: list[tuple[str, list[Run]]]) -> str:
     """What the figures above the chart are, and the state of the page cache."""
     counts = [len(runs) for _, runs in groups]
     number = str(counts[0]) if len(set(counts)) == 1 else " and ".join(map(str, counts))
-    notes = [f"Medians of {number} runs; the thin lines are the other runs."] if max(counts) > 1 else []
+    notes = (
+        [f"Medians of {number} runs. Thick: the run with the median time, thin: the others."] if max(counts) > 1 else []
+    )
     cached = [run.cached for _, runs in groups for run in runs]
     if None not in cached:
         low, high = f"{min(cached):.0%}", f"{max(cached):.0%}"
@@ -624,7 +684,8 @@ def footnote(groups: list[tuple[str, list[Run]]]) -> str:
 
 def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = None) -> None:
     """Draws the groups of runs over each other in one color each: CPU, memory and, if known, the MiB read.
-    The first run of a group is a thick line, its others are thin. Bands show the first run's steps. If all
+    The typical run of a group is a thick line, its others are thin. Bands show the steps of the first
+    group's typical run. If all
     runs have steps, time starts at the first step, since scenarios do not start equally fast."""
     import matplotlib
 
@@ -633,6 +694,7 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
 
     if len(groups) > len(COLORS):
         raise CannotMeasure(f"a chart can show {len(COLORS)} runs at most")
+    groups = [(name, typical_first(runs)) for name, runs in groups]
     everything = [run for _, runs in groups for run in runs]
     panels = [("cpu", "CPU (%, 100 = one core)"), ("memory", "Memory, resident (MiB)")]
     if any(run.disk[-1] is not None for run in everything):
@@ -644,9 +706,13 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
     end = max(run.times[-1] - zero[id(run)] for run in everything)
     note = footnote(groups)
     width, header = 9.0, 0.3 * bool(title) + 0.24 * (len(groups) + bool(note)) + 0.35
-    height = header + 1.75 * len(panels) + 0.45
+    speeds = speed_bars(groups)
+    bars = 0.27 * len(speeds) + 0.45 if speeds else 0
+    height = header + 1.75 * len(panels) + 0.45 + bars
     figure, axes = plt.subplots(len(panels), 1, figsize=(width, height), sharex=True)
-    figure.subplots_adjust(left=0.08, right=0.98, top=1 - header / height, bottom=0.45 / height, hspace=0.3)
+    figure.subplots_adjust(left=0.08, right=0.98, top=1 - header / height, bottom=(0.45 + bars) / height, hspace=0.3)
+    if speeds:
+        draw_speeds(figure.add_axes([0.24, 0.1 / height, 0.74, (bars - 0.45) / height]), speeds)
 
     for axis, (name, heading) in zip(axes, panels):
         for color, (_, runs) in zip(COLORS, groups):
@@ -683,6 +749,42 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
     figure.text(0.08, line, note, va="top", fontsize=8.5, color=MUTED)
     figure.savefig(output, dpi=110)
     plt.close(figure)
+
+
+def speed_bars(groups: list[tuple[str, list[Run]]]) -> list[tuple[str, float, str, str]]:
+    """Name, MiB/s, color and note of a bar for each group and for the plain reads, if the backends' are known."""
+    bars = []
+    for color, (name, runs) in zip(COLORS, groups):
+        values = median_figures(runs)
+        if values["load_speed"] is None:
+            return []
+        share, source = values["load_share"], "disk" if (runs[0].cached or 0) <= 0.01 else "page cache"
+        note = "" if share is None else f", {share:.0f}% of a plain read from the {source}"
+        bars.append((name, values["load_speed"], color, note))
+    first = groups[0][1][0]
+    for name, speed in (("plain read, disk", first.disk_speed), ("plain read, page cache", first.cache_speed)):
+        if speed is not None:
+            bars.append((name, speed, "#a8a8a8", ""))
+    return bars
+
+
+def draw_speeds(axis, bars: list[tuple[str, float, str, str]]) -> None:
+    longest = max(speed for _, speed, _, _ in bars)
+    for row, (_, speed, color, note) in enumerate(bars):
+        axis.barh(row, speed, height=0.62, color=color)
+        text = f"{speed:,.0f} MiB/s{note}"
+        inside = speed > 0.6 * longest  # no room at the right of a long bar
+        place = {"ha": "right", "color": "white" if note else INK} if inside else {"ha": "left", "color": INK}
+        axis.text(speed + longest * (-0.01 if inside else 0.01), row, text, va="center", fontsize=9, **place)
+    axis.set_yticks(range(len(bars)), [name for name, *_ in bars], fontsize=9, color=INK)
+    axis.set_xticks([])
+    axis.set_xlim(0, longest)
+    axis.invert_yaxis()
+    axis.tick_params(length=0)
+    axis.set_title("Speed of loading a plane", loc="left", fontsize=10, color=INK, pad=4)
+    for side, spine in axis.spines.items():
+        spine.set_visible(side == "left")
+        spine.set_color("#bbbbbb")
 
 
 def draw_steps(axes, run: Run, zero: float, end: float) -> None:
@@ -796,6 +898,7 @@ def command_record(args) -> int:
         with backend(args.launch, args.port, args.ready_timeout, log) as process:
             run = measure(psutil.Process(process.pid))
         read_log(run, log, args.mark_messages)
+        measure_limits(args.image, [run], [log])
     else:
         try:
             run = measure(psutil.Process(args.pid) if args.pid else find_listener(args.port))
@@ -864,6 +967,11 @@ def command_compare(args) -> int:
                 print(f"{name}: {reason(run)}", flush=True)
             if run.status != "ok":
                 warn(f"{name}: {reason(run)}, see {folder / name}.log and {folder / name}.scenario.log")
+    # After all runs, since it changes the page cache.
+    everything = [run for build in BUILDS for run in runs[build]]
+    measure_limits(args.image, everything, [folder / f"{run.label}.log" for run in everything])
+    for run in everything:
+        write_run(run, folder / f"{run.label}.csv")
     good = {build: [run for run in runs[build] if run.status == "ok"] for build in BUILDS}
     left_out = [run for build in BUILDS for run in runs[build] if run.status != "ok"]
     code = exit_code(left_out)
@@ -873,6 +981,7 @@ def command_compare(args) -> int:
         "change": {"command": args.change, "runs": len(good["change"])},
         "scenario": shlex.join(args.scenario),
         "left_out": [{"run": run.label, "reason": reason(run)} for run in left_out],
+        "plain_read_mib_per_s": {"disk": everything[0].disk_speed, "page_cache": everything[0].cache_speed},
         "figures": {},
     }
     report = "No comparison: every run of a build was left out."
@@ -893,16 +1002,7 @@ def command_read_speed(args) -> int:
     size = round(args.size * MIB) if args.size else None
     result = {}
     for cache in ("cold", "warm"):
-        seconds = []
-        for _ in range(args.runs):
-            drop_from_cache(args.file)
-            if cache == "warm":
-                read_file(args.file, size)
-            check_cache(args.file, cache, size or math.inf)
-            start = time.perf_counter()
-            done = read_file(args.file, size)
-            seconds.append(time.perf_counter() - start)
-        middle = statistics.median(seconds)
+        done, middle = plain_read(args.file, cache, size, args.runs)
         result[cache] = {"mib": done / MIB, "ms": 1000 * middle, "mib_per_s": done / MIB / middle}
     if args.json:
         print(json.dumps(result, indent=2))
