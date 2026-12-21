@@ -290,7 +290,7 @@ def test_comparison_gives_medians_and_differences():
     report = carta_usage.comparison(baseline, change, ["dev", "new"], carta_usage.notes(good, left_out))
     assert "| Whole run | dev (median of 3) | new (median of 3) | Difference | Ranges apart |" in report
     assert "| Peak memory (MiB) | 110 | 210 | +90.9% | yes | 100 to 120 | 200 to 900 |" in report
-    assert "| Time (s) | 5.0 | 6.0 | +20.0% | no | 4.0 to 6.0 | 6.0 to 6.0 |" in report
+    assert "| Time (s) | 5.00 | 6.00 | +20.0% | no | 4.00 to 6.00 | 6.00 to 6.00 |" in report
     assert report.endswith("Left out: change-4 (the scenario failed with code 3).")
     assert "Read" not in report  # nothing was known about it
     assert carta_usage.compare_figures(baseline[:1], change)["time"]["ranges_apart"] is None
@@ -302,12 +302,29 @@ def test_the_figures_of_steps():
     run.marks = [(1.0, "read"), (1.5, ""), (2.0, "wait"), (3.0, "read")]
     values = carta_usage.steps(run)
     assert list(values) == ["read", "wait", "read (2)"]  # a mark without a label only ends a step
-    assert values["read"] == {"time_ms": 500, "cpu_time": 0.5, "disk_read": 50, "requested_read": None}
+    assert values["read"] == {"time_ms": 500, "cpu_time": 1, "disk_read": 100, "requested_read": None}
     assert values["wait"]["time_ms"] == 1000 and values["wait"]["disk_read"] == 0
     assert values["read (2)"]["time_ms"] == 500  # until the end of the scenario
     report = carta_usage.comparison([run], [run], ["dev", "new"], [])
-    assert "| read: from disk (MiB) | 50 | 50 | +0.0% | n/a | 50 to 50 | 50 to 50 |" in report
+    assert "| read: from disk (MiB) | 100 | 100 | +0.0% | n/a | 100 to 100 | 100 to 100 |" in report
     assert "wait: from disk" not in report  # nothing in all runs
+
+
+def test_a_late_sample_does_not_move_work_out_of_a_step():
+    # The backend is idle until 1.0 and from 1.1 on, and works in between. The sample for the mark comes at 1.05.
+    run = a_run(times=[0.95, 1.05, 1.11, 1.5, 2.05], cpu_seconds=[0.1, 0.5, 0.9, 0.9, 1.3], disk=[0, 40, 80, 80, 90])
+    run.marks, run.scenario_end = [(0.5, "open"), (0.6, ""), (1.0, "a"), (1.1, ""), (2.0, "b")], 2.04
+    assert carta_usage.steps(run)["a"]["cpu_time"] == pytest.approx(0.8)
+    assert carta_usage.steps(run)["a"]["disk_read"] == 80
+    assert carta_usage.steps(run)["b"]["cpu_time"] == pytest.approx(0.4)
+    # Without the pauses, only a line between the samples is left.
+    run.marks = [(0.5, "open"), (1.0, "a"), (1.1, "b")]
+    assert carta_usage.steps(run)["a"]["cpu_time"] < 0.8
+
+
+def test_large_differences_have_a_factor():
+    report = carta_usage.comparison([a_run(memory=[31, 834])], [a_run(memory=[31, 31])], ["dev", "new"], [])
+    assert "| Peak memory (MiB) | 834 | 31 | -96.3% (27x) |" in report
 
 
 def test_different_cache_states_are_reported():
@@ -416,9 +433,9 @@ def test_plot_and_summary(tmp_path, capsys):
     capsys.readouterr()
     assert carta_usage.main(["summary", *map(str, paths)]) == 0
     printed = capsys.readouterr().out
-    assert "| before | 1.5 | 2.5 | 400 | 100 | 900 | 900 | 16 | 32 | 50 | 50 |" in printed
+    assert "| before | 1.50 | 2.50 | 400 | 100 | 900 | 900 | 16 | 32 | 50 | 50 |" in printed
     assert "| after | stats | 800 |" in printed
-    assert "| after | 1.5 | 2.5 | 400 | 100 | 150 | 120 | 16 | 32 | 50 | 50 |" in printed
+    assert "| after | 1.50 | 2.50 | 400 | 100 | 150 | 120 | 16 | 32 | 50 | 50 |" in printed
 
 
 def test_make_image_writes_a_fits_cube(tmp_path):

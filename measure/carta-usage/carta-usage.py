@@ -66,7 +66,7 @@ class CannotMeasure(Exception):
 class Run:
     """One recording: samples of time (s), CPU (%, 100 for one core), and memory (MiB), and since the start
     the CPU seconds and the MiB read from the disk and by all read calls (None where the system does not
-    count them). A sample taken at a mark has no CPU %, since it can follow another one too closely."""
+    count them). A sample taken at a mark has no CPU % if it follows another one too closely."""
 
     label: str
     start: float = 0.0
@@ -291,12 +291,13 @@ def record(
                     break
                 cpu, rss, disk, requested = sample
                 run.times.append(now - origin)
-                run.cpu.append(None if at_mark else max(0.0, 100 * (cpu - last_cpu) / (now - last_time)))
+                too_close = at_mark and now - last_time < 0.05  # the CPU % would be noise
+                run.cpu.append(None if too_close else max(0.0, 100 * (cpu - last_cpu) / (now - last_time)))
                 run.cpu_seconds.append(cpu - first[0])
                 run.memory.append(rss / MIB)
                 run.disk.append(None if disk is None else (disk - (first[2] or 0)) / MIB)
                 run.requested.append(None if requested is None else (requested - (first[3] or 0)) / MIB)
-                if not at_mark:
+                if not too_close:
                     last_cpu, last_time = cpu, now
                 if run.scenario_end is not None and now - origin - run.scenario_end >= settle:
                     break
@@ -537,8 +538,8 @@ def read_run(path: Path) -> Run:
 # Figures
 
 COLUMNS = {
-    "time": ("Time (s)", "{:.1f}"),  # until the scenario ends
-    "cpu_time": ("CPU time (s)", "{:.1f}"),  # CPU seconds, all cores
+    "time": ("Time (s)", "{:.2f}"),  # until the scenario ends
+    "cpu_time": ("CPU time (s)", "{:.2f}"),  # CPU seconds, all cores
     "peak_cpu": ("Peak CPU (%)", "{:.0f}"),
     "start_memory": ("Start memory (MiB)", "{:.0f}"),
     "peak_memory": ("Peak memory (MiB)", "{:.0f}"),
@@ -587,10 +588,10 @@ def spans(run: Run) -> list[tuple[str, float, float]]:
 
 
 def steps(run: Run) -> dict[str, dict[str, float | None]]:
-    """The figures of each step, from the samples at its start and end."""
+    """The figures of each step, from the counts at its start and end."""
 
     def between(counts: list[float | None], start: float, end: float) -> float | None:
-        return None if counts[-1] is None else at(run, counts, end) - at(run, counts, start)
+        return None if counts[-1] is None else count_at(run, counts, end, True) - count_at(run, counts, start, False)
 
     return {
         name: {
@@ -603,13 +604,29 @@ def steps(run: Run) -> dict[str, dict[str, float | None]]:
     }
 
 
-def at(run: Run, counts: list[float], when: float) -> float:
-    """The value of a count since the start at some time, on a line between the samples around it."""
-    index = bisect.bisect_left(run.times, when)
-    if index == len(run.times):
+def count_at(run: Run, counts: list[float], when: float, is_end: bool) -> float:
+    """The value of a count since the start, at the start or the end of a step.
+
+    The sample at a mark comes some ms late. If the backend is idle on the other side of the mark, in a pause
+    between steps, the nearest sample in that pause is exact. Otherwise, the value is on a line between the
+    samples around the mark."""
+    after = bisect.bisect_left(run.times, when)
+    if is_end:
+        pause = [mark for mark in run.marks if mark[0] == when and not mark[1]] or when == run.scenario_end
+        following = min((mark for mark, _ in run.marks if mark > when), default=math.inf)
+        if pause and after < len(run.times) and run.times[after] <= following:
+            return counts[after]
+    else:
+        earlier = [mark for mark in run.marks if mark[0] < when]
+        before = bisect.bisect_right(run.times, when) - 1
+        if not earlier and before < 0:
+            return 0.0
+        if before >= 0 and (not earlier or (not earlier[-1][1] and run.times[before] >= earlier[-1][0])):
+            return counts[before]
+    if after == len(run.times):
         return counts[-1]
-    before, low = (run.times[index - 1], counts[index - 1]) if index else (0.0, 0.0)
-    return low + (counts[index] - low) * (when - before) / (run.times[index] - before)
+    start, low = (run.times[after - 1], counts[after - 1]) if after else (0.0, 0.0)
+    return low + (counts[after] - low) * (when - start) / (run.times[after] - start)
 
 
 def limit(run: Run) -> float | None:
@@ -728,11 +745,15 @@ def comparison(baseline: list[Run], change: list[Run], names: list[str], remarks
 
     def row(title: str, form, values: dict) -> list[str]:
         percent = values["difference_percent"]
+        difference = "n/a" if percent is None else f"{percent:+.1f}%"
+        smaller, larger = sorted((values["baseline"], values["change"]))
+        if smaller > 0 and larger >= 2 * smaller:
+            difference += f" ({larger / smaller:.{0 if larger >= 10 * smaller else 1}f}x)"
         return [
             title,
             form(values["baseline"]),
             form(values["change"]),
-            "n/a" if percent is None else f"{percent:+.1f}%",
+            difference,
             {True: "yes", False: "no", None: "n/a"}[values["ranges_apart"]],
             *(f"{form(low)} to {form(high)}" for low, high in (values["baseline_range"], values["change_range"])),
         ]
@@ -776,7 +797,7 @@ def typical_first(runs: list[Run]) -> list[Run]:
 def headline(runs: list[Run]) -> str:
     """The main figures of a build in one line."""
     values = median_figures(runs)
-    text = f"{values['time']:.1f} s, CPU {values['cpu_time']:.1f} s, "
+    text = f"{values['time']:.2f} s, CPU {values['cpu_time']:.2f} s, "
     text += f"memory peak {values['peak_memory']:.0f}, end {values['end_memory']:.0f} MiB"
     return text if values["disk_read"] is None else f"{text}, {values['disk_read']:.0f} MiB from disk"
 
@@ -810,13 +831,15 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
     groups = [(name, typical_first(runs)) for name, runs in groups]
     everything = [run for _, runs in groups for run in runs]
     panels = [("cpu", "CPU (%, 100 = one core)"), ("memory", "Memory, resident (MiB)")]
-    if any(run.disk[-1] is not None for run in everything):
+    if any(run.disk[-1] or run.requested[-1] for run in everything):  # not if nothing was read
         panels.append(("disk", "Read since the start (MiB), from disk"))
         if any(run.requested[-1] is not None for run in everything):
             panels[-1] = ("disk", "Read since the start (MiB): solid from disk, dashed in all, with the page cache")
-    from_step = all(run.marks for run in everything)
+    from_step = all(spans(run) for run in everything)
     zero = {id(run): run.marks[0][0] if from_step else 0.0 for run in everything}
     end = max(run.times[-1] - zero[id(run)] for run in everything)
+    if from_step:  # little of the time after the last step
+        end = min(end, 1.08 * max(spans(run)[-1][2] - zero[id(run)] for run in everything if spans(run)))
     note = footnote(groups)
     width, header = 9.0, 0.3 * bool(title) + 0.24 * (len(groups) + bool(note)) + 0.35
     lanes = 0.2 * len(groups) + 0.1 if from_step else 0
@@ -874,15 +897,20 @@ def step_bars(groups: list[tuple[str, list[Run]]]) -> tuple[str, list[tuple[str,
     """A heading, and the name, length, color and text of a bar for each step and group: the median time."""
     found = [[steps(run) for run in runs] for _, runs in groups]
     names = [name for name in found[0][0] if all(name in run for runs in found for run in runs)]
+    disks = [run[name]["disk_read"] for name in names for runs in found for run in runs]
+    show_disk = None not in disks and max(disks, default=0) >= 0.5
     bars = []
-    for name in names:
-        for index, (color, runs) in enumerate(zip(COLORS, found)):
+    for number, name in enumerate(names, 1):
+        first = None
+        for color, runs in zip(COLORS, found):
             time_ms = statistics.median(run[name]["time_ms"] for run in runs)
             text = f"{time_ms:,.0f} ms"
-            disk = [run[name]["disk_read"] for run in runs]
-            if None not in disk:
-                text += f", {statistics.median(disk):,.0f} MiB from disk"
-            bars.append((name if index == 0 else "", time_ms, color, text))
+            if show_disk:
+                text += f", {statistics.median(run[name]['disk_read'] for run in runs):,.0f} MiB from disk"
+            if first and time_ms and not 0.9 < first / time_ms < 1.1:
+                text += f", {first / time_ms:.{0 if first >= 10 * time_ms else 1}f}x as fast"
+            bars.append((f"{number} {name}" if first is None else "", time_ms, color, text))
+            first = first or time_ms
     return "Time of each step", bars if len(bars) <= 30 else []
 
 
@@ -924,7 +952,8 @@ def draw_bars(axis, heading: str, bars: list[tuple[str, float, str, str]]) -> No
 
 
 def draw_lanes(lane, axes, runs: list[Run], end: float) -> None:
-    """A row for each run with its steps, named where there is room, and a line in the panels at each start."""
+    """A row for each run with its steps, with their names where these fit and else only the numbers that the
+    bars below have too, and a line in the panels at each start."""
     character = end * 0.0085  # the width of a letter on the time axis, about
     for row, (color, run) in enumerate(zip(COLORS, runs)):
         zero = run.marks[0][0]
@@ -936,9 +965,10 @@ def draw_lanes(lane, axes, runs: list[Run], end: float) -> None:
             lane.plot([start, start], [row - 0.4, row + 0.4], color="white", linewidth=1.5)
             for axis in axes:
                 axis.axvline(start, color=color, linewidth=0.8, linestyle=":", alpha=0.7, zorder=0)
-            following = parts[index + 1][1] if index + 1 < len(parts) else end
-            if len(name) * character < following - start:
-                lane.text(start + character / 2, row, name, va="center", fontsize=8.5, color=INK)
+            text = f"{index + 1} {name}"
+            if (len(text) + 1) * character > until - start:
+                text = str(index + 1)
+            lane.text(start + character / 2, row, text, va="center", fontsize=8.5, color=INK)
     lane.set_xlim(0, end)
     lane.set_ylim(len(runs) - 0.5, -0.5)
     lane.axis("off")

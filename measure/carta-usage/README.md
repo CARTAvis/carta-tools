@@ -64,8 +64,9 @@ appendFileSync(process.env.CARTA_USAGE_MARKS, `${Date.now() / 1000} image stats\
 appendFileSync(process.env.CARTA_USAGE_MARKS, `${Date.now() / 1000}\n`);
 ```
 
-carta-usage reads the counters of the backend a few ms after a line appears, so also a step that is
-shorter than `--interval` gets its own CPU time and MiB. The backend should be idle at a mark.
+End each step, and leave a pause of 0.2 s or more before the next one, in which the backend is idle. Then
+the CPU time and the MiB of a step are exact, also if it is shorter than `--interval`. Without a pause, the
+counters at a mark are read some ms late, and part of the work of a short step counts for its neighbour.
 
 
 From a shell, to a second:
