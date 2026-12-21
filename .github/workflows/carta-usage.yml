@@ -1,0 +1,42 @@
+# This file is part of the CARTA Image Viewer: https://github.com/CARTAvis/carta-tools
+# Copyright 2026- Academia Sinica Institute of Astronomy and Astrophysics (ASIAA),
+# Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Tests carta-usage with its locked versions, on Linux and macOS, where CARTA backends run. Runs only
+# when carta-usage or this workflow changes.
+name: carta-usage
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - measure/carta-usage/**
+      - .github/workflows/carta-usage.yml
+  pull_request:
+    paths:
+      - measure/carta-usage/**
+      - .github/workflows/carta-usage.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  carta-usage:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Test
+        run: measure/carta-usage/tests/run.sh -ra
