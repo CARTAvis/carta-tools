@@ -561,6 +561,8 @@ STEP_COLUMNS = {
     "system_time": ("of it in the kernel (s)", "{:.2f}"),
     "disk_read": ("from disk (MiB)", "{:.0f}"),
     "requested_read": ("read in all (MiB)", "{:.0f}"),
+    "peak_memory": ("peak memory (MiB)", "{:.0f}"),
+    "end_memory": ("memory at the end (MiB)", "{:.0f}"),
 }
 
 
@@ -608,9 +610,17 @@ def steps(run: Run) -> dict[str, dict[str, float | None]]:
             "system_time": between(run.system_seconds, start, end),
             "disk_read": between(run.disk, start, end),
             "requested_read": between(run.requested, start, end),
+            "peak_memory": max(memory_during(run, start, end)),
+            "end_memory": memory_during(run, start, end)[-1],
         }
         for name, start, end in spans(run)
     }
+
+
+def memory_during(run: Run, start: float, end: float) -> list[float]:
+    """The samples of a step, with the first one after its end, which is read at the mark there."""
+    first = min(bisect.bisect_left(run.times, start), len(run.times) - 1)
+    return run.memory[first : max(first, bisect.bisect_left(run.times, end)) + 1]
 
 
 def count_at(run: Run, counts: list[float], when: float, is_end: bool) -> float:

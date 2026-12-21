@@ -311,7 +311,7 @@ def test_comparison_gives_medians_and_differences():
 
 
 def test_the_figures_of_steps():
-    run = a_run(times=[1, 2, 4], cpu=[100, 100, 50], cpu_seconds=[1, 2, 3], memory=[1] * 3, disk=[0, 100, 100])
+    run = a_run(times=[1, 2, 4], cpu=[100, 100, 50], cpu_seconds=[1, 2, 3], memory=[10, 90, 20], disk=[0, 100, 100])
     run.requested, run.scenario_end = [None] * 3, 3.5
     run.marks = [(1.0, "read"), (1.5, ""), (2.0, "wait"), (3.0, "read")]
     values = carta_usage.steps(run)
@@ -322,7 +322,10 @@ def test_the_figures_of_steps():
         "system_time": 0.25,
         "disk_read": 100,
         "requested_read": None,
+        "peak_memory": 90,
+        "end_memory": 90,
     }
+    assert values["read (2)"]["end_memory"] == 20
     assert values["wait"]["time_ms"] == 1000 and values["wait"]["disk_read"] == 0
     assert values["read (2)"]["time_ms"] == 500  # until the end of the scenario
     report = carta_usage.comparison([run], [run], ["dev", "new"], [])
@@ -335,7 +338,12 @@ def test_the_figures_of_steps():
 
 def test_a_late_sample_does_not_move_work_out_of_a_step():
     # The backend is idle until 1.0 and from 1.1 on, and works in between. The sample for the mark comes at 1.05.
-    run = a_run(times=[0.95, 1.05, 1.11, 1.5, 2.05], cpu_seconds=[0.1, 0.5, 0.9, 0.9, 1.3], disk=[0, 40, 80, 80, 90])
+    run = a_run(
+        times=[0.95, 1.05, 1.11, 1.5, 2.05],
+        cpu_seconds=[0.1, 0.5, 0.9, 0.9, 1.3],
+        disk=[0, 40, 80, 80, 90],
+        memory=[1] * 5,
+    )
     run.marks, run.scenario_end = [(0.5, "open"), (0.6, ""), (1.0, "a"), (1.1, ""), (2.0, "b")], 2.04
     assert carta_usage.steps(run)["a"]["cpu_time"] == pytest.approx(0.8)
     assert carta_usage.steps(run)["a"]["disk_read"] == 80

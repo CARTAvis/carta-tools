@@ -84,6 +84,12 @@ If you cannot change the scenario, take the steps from the backend's log: start 
 log holds the names of the messages but not their contents, so a message that comes often makes many
 steps.
 
+To see whether memory is given back, for example after an image is closed, make the pause a step: mark
+`after close`, wait some seconds, and end the step. Its "memory at the end" is the memory that stays. Then
+do the whole scenario a second time in the same backend. Memory that grows again is a leak. Memory that
+does not was freed, and the allocator keeps it for reuse. On macOS, `vmmap -summary <pid>` shows such memory
+as `MALLOC_LARGE (empty)`.
+
 ### Plot and summarize runs
 
 ```bash
@@ -94,7 +100,7 @@ uv run carta-usage.py summary before.csv after.csv
 `plot` draws the runs over each other, one color for each, in panels for the CPU, the memory and the
 MiB read from the disk. If all runs have steps, time starts at the first step, a row above the panels
 shows the steps of each run, and bars give their times. `summary` prints a Markdown table of the runs,
-and one of their steps with the time, the CPU time and the MiB read:
+and one of their steps with the time, the CPU time, the MiB read and the memory:
 
 | Figure | Meaning |
 |---|---|
