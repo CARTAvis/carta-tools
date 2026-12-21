@@ -8,11 +8,18 @@ are tagged `carta-usage-v<version>`.
 ## [Unreleased]
 
 ### Added
-* `record` samples the CPU and memory of a process and its children while a scenario command runs,
-  and writes a CSV file. It finds the process by its PID or its port, or starts it with `--launch`.
-* The scenario marks its steps by writing lines to the file that `CARTA_USAGE_MARKS` names.
-* `plot` draws runs one above another, on the same scales, with the marks as dashed lines.
-* `summary` prints the time, CPU time, peak CPU and memory of runs as a Markdown table.
+* `record` samples the CPU, the memory and the file reads of a process and its children while a scenario
+  command runs, and writes a CSV file. It finds the process by its PID or its port, or starts it with
+  `--launch`.
+* The scenario marks its steps by writing lines to the file that `CARTA_USAGE_MARKS` names, or
+  `--mark-messages` takes them from the protocol messages in the backend's log.
+* `--image` reports how much of an image is in the page cache before a run, and `--cache` drops it from
+  the cache or reads it once.
+* `plot` draws runs over each other: CPU, memory and MiB read from the disk, with the steps as bands.
+* `summary` prints the time, CPU time, peak CPU, memory and reads of runs as a Markdown table or JSON.
 * `compare` runs a scenario several times on two builds, alternately, and reports the median of each
-  figure, the difference in percent and the spread between runs.
+  figure, the difference, the spread between runs and whether the difference is larger, as a table, as
+  JSON and as a chart. It leaves out failed runs.
+* `read-speed` times a plain read of a file from the disk and from the page cache, to compare with the
+  backend.
 * `make-image` writes a float32 FITS image of noise, of any size, to run a scenario on.

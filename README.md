@@ -13,7 +13,7 @@ pinned dependencies and its tests.
 |---|---|
 | [convert/fits2zarr](convert/fits2zarr) | Converts a FITS image to an XRADIO image Zarr store |
 | [convert/zarr-chunk-advisor](convert/zarr-chunk-advisor) | Suggests a Zarr chunk and shard shape for a cube, as a page that runs in a browser |
-| [measure/carta-usage](measure/carta-usage) | Records the CPU and memory of a backend while a scenario runs, plots runs, and compares two builds |
+| [measure/carta-usage](measure/carta-usage) | Records the CPU, memory and file reads of a backend while a scenario runs, plots runs, and compares two builds |
 | [agent-workspace](agent-workspace) | Docs that introduce CARTA to a coding agent, and a script that sets up a workspace for them |
 
 Each command-line tool is a single Python script that [uv](https://docs.astral.sh/uv/) runs with its

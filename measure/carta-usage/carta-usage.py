@@ -16,13 +16,14 @@
 # Associated Universities, Inc. (AUI) and the Inter-University Institute for Data Intensive Astronomy (IDIA)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Record and compare the CPU and memory use of a CARTA backend while a scenario runs.
+"""Record and compare the CPU, memory and file reads of a CARTA backend while a scenario runs.
 
 record samples a running process, or one that it starts, while a command runs the scenario, and
-writes a CSV file. The scenario can mark its steps in the file named by CARTA_USAGE_MARKS. plot draws
-runs one above another on the same scales, summary prints their figures, and compare runs a scenario
-several times on two builds, alternately, and prints the medians. make-image writes a large FITS image
-to run a scenario on.
+writes a CSV file. compare runs a scenario several times on two builds, alternately, and writes the
+medians and a chart. plot and summary show recorded runs. read-speed times a plain read of a file, to
+compare with the backend. make-image writes a large FITS image to run a scenario on.
+
+Exit codes: 0 measured, 1 a scenario failed, 2 could not measure, 130 interrupted.
 """
 
 from __future__ import annotations
@@ -30,8 +31,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import ctypes
+import json
 import math
+import mmap
 import os
+import re
 import shlex
 import signal
 import socket
@@ -40,23 +45,39 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 VERSION = "0.1.0"
 MARKS_ENV = "CARTA_USAGE_MARKS"
+MIB = 2**20
+BUILDS = ("baseline", "change")
+
+
+class CannotMeasure(Exception):
+    """The figures would be missing or wrong: exit code 2."""
 
 
 @dataclass
 class Run:
-    """One recording: samples of time (s), CPU (%, 100 for one core) and memory (MB), and the marks."""
+    """One recording: samples of time (s), CPU (%, 100 for one core), memory (MiB) and the MiB read since
+    the start, from the disk and by all read calls (None where the system does not count them)."""
 
     label: str
     start: float = 0.0
     command: str = ""
+    status: str = "ok"  # or failed, died (the recorded process ended during the scenario), interrupted
+    exit_code: int = 0  # of the scenario
+    scenario_end: float | None = None
+    image_mib: float | None = None
+    cached: float | None = None  # the part of the image in the page cache before the run, 0 to 1
+    plane_load_ms: float | None = None  # median of the backend's performance log
     times: list[float] = field(default_factory=list)
     cpu: list[float] = field(default_factory=list)
     memory: list[float] = field(default_factory=list)
+    disk: list[float | None] = field(default_factory=list)
+    requested: list[float | None] = field(default_factory=list)
     marks: list[tuple[float, str]] = field(default_factory=list)
 
 
@@ -64,27 +85,80 @@ class Run:
 # Sampling
 
 
-def process_tree(process):
-    """The process and its children, which ended processes leave."""
+class DarwinUsage(ctypes.Structure):
+    """rusage_info_v2 of <sys/resource.h>, up to the field that is read here."""
+
+    _fields_ = [
+        ("uuid", ctypes.c_uint8 * 16),
+        ("others", ctypes.c_uint64 * 16),
+        ("diskio_bytesread", ctypes.c_uint64),
+        ("diskio_byteswritten", ctypes.c_uint64),
+    ]
+
+
+def read_bytes(process) -> tuple[int | None, int | None]:
+    """Bytes that a process read from the disk, and by all read calls, which include the page cache.
+    macOS counts only the first, and psutil has neither there."""
     import psutil
 
-    tree = [process]
-    with contextlib.suppress(psutil.Error):
-        tree += process.children(recursive=True)
-    return tree
+    if sys.platform == "darwin":
+        usage = DarwinUsage()
+        if ctypes.CDLL(None).proc_pid_rusage(process.pid, 2, ctypes.byref(usage)) != 0:
+            return None, None
+        return usage.diskio_bytesread, None
+    try:
+        counters = process.io_counters()
+    except (AttributeError, psutil.AccessDenied):
+        return None, None
+    return counters.read_bytes, counters.read_chars
 
 
-def sample_tree(process) -> tuple[float, float]:
-    """CPU seconds (user and system) and resident memory in bytes of a process and its children."""
-    import psutil
+class Sampler:
+    """Adds up a process and its children. After a child ends, Linux adds its counters to those of its
+    parent. macOS does not, so its last counters stay in the sums here."""
 
-    cpu_seconds, rss = 0.0, 0.0
-    for member in process_tree(process):
-        with contextlib.suppress(psutil.Error):
-            times = member.cpu_times()
-            cpu_seconds += times.user + times.system
-            rss += member.memory_info().rss
-    return cpu_seconds, rss
+    def __init__(self, process):
+        self.process = process
+        self.counters = {}
+
+    def sample(self):
+        """(CPU seconds, resident bytes, bytes from the disk, bytes requested), or None if the process ended."""
+        import psutil
+
+        if sys.platform != "darwin":
+            self.counters.clear()
+        try:
+            if self.process.status() == psutil.STATUS_ZOMBIE:
+                return None
+            rss = self._add(self.process)
+            children = self.process.children(recursive=True)
+        except psutil.NoSuchProcess:  # also a zombie
+            return None
+        if rss == 0:  # the process is ending: its memory is gone already
+            return None
+        for child in children:
+            with contextlib.suppress(psutil.Error):
+                rss += self._add(child)
+        cpu, disk, requested = zip(*self.counters.values())
+        return sum(cpu), rss, total(disk), total(requested)
+
+    def _add(self, process) -> int:
+        times = process.cpu_times()
+        rss = process.memory_info().rss
+        cpu = times.user + times.system + times.children_user + times.children_system  # 0 for children on macOS
+        self.counters[process] = (cpu, *read_bytes(process))
+        return rss
+
+
+def total(values):
+    known = [value for value in values if value is not None]
+    return sum(known) if known else None
+
+
+def port_is_open(port: int) -> bool:
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=0.5):
+        return True
+    return False
 
 
 def find_listener(port: int):
@@ -96,121 +170,284 @@ def find_listener(port: int):
             for connection in process.net_connections(kind="inet"):
                 if connection.status == psutil.CONN_LISTEN and connection.laddr and connection.laddr.port == port:
                     return process
-    return None
+    raise CannotMeasure(f"no process of yours listens on port {port}")
 
 
-def wait_for_port(port: int, timeout: float, process: subprocess.Popen | None = None) -> None:
-    """Waits until a TCP port on this host accepts connections."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if process is not None and process.poll() is not None:
-            raise SystemExit(f"carta-usage: the process ended with code {process.returncode} before port {port} opened")
-        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            return
-        time.sleep(0.2)
-    raise SystemExit(f"carta-usage: port {port} did not open within {timeout:g} s")
-
-
-def launch(command: str) -> subprocess.Popen:
+def launch(command: str | list[str], log: Path | None = None, **options) -> subprocess.Popen:
     """Starts a command in its own process group, so that stop() ends its children too."""
-    return subprocess.Popen(shlex.split(command), start_new_session=True)
+    arguments = shlex.split(command) if isinstance(command, str) else command
+    try:
+        if log is None:
+            return subprocess.Popen(arguments, start_new_session=True, **options)
+        with log.open("wb") as file:
+            return subprocess.Popen(arguments, start_new_session=True, stdout=file, stderr=subprocess.STDOUT, **options)
+    except OSError as error:
+        raise CannotMeasure(f"cannot start {arguments[0]}: {error.strerror}") from error
 
 
 def stop(process: subprocess.Popen, timeout: float = 10) -> None:
-    """Ends a process that launch() started: SIGTERM first, then SIGKILL."""
-    if process.poll() is not None:
-        return
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGTERM)
+    """Ends a process that launch() started, and its whole group: SIGTERM first, then SIGKILL."""
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, sign)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            process.poll()
+            try:
+                os.killpg(process.pid, 0)
+            except (ProcessLookupError, PermissionError):  # the group has ended; macOS gives the second for zombies
+                process.wait()
+                return
+            time.sleep(0.02)
+
+
+@contextlib.contextmanager
+def backend(command: str, port: int | None, ready_timeout: float, log: Path):
+    """Runs the process to record until the block ends."""
+    if port and port_is_open(port):
+        # The scenario would talk to that process instead of the new one.
+        raise CannotMeasure(f"port {port} is already in use: stop that process or give another port")
+    process = launch(command, log)
     try:
-        process.wait(timeout)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
+        deadline = time.monotonic() + ready_timeout
+        while port and not port_is_open(port):
+            if process.poll() is not None:
+                raise CannotMeasure(
+                    f"the backend ended with code {process.returncode} before port {port} opened, see {log}"
+                )
+            if time.monotonic() > deadline:
+                raise CannotMeasure(f"port {port} did not open within {ready_timeout:g} s, see {log}")
+            time.sleep(0.1)
+        yield process
+    finally:
+        stop(process)
 
 
 def read_marks(path: Path, start: float) -> list[tuple[float, str]]:
     """Reads lines of "<Unix time in seconds> <label>" and gives the times from the start of the run."""
     marks = []
-    if path.exists():
-        for line in path.read_text().splitlines():
-            stamp, _, label = line.strip().partition(" ")
-            with contextlib.suppress(ValueError):
-                marks.append((float(stamp) - start, label.strip()))
-    return sorted(marks)
+    for line in path.read_text().splitlines():
+        stamp, _, label = line.strip().partition(" ")
+        with contextlib.suppress(ValueError):
+            marks.append((max(0.0, float(stamp) - start), label.strip()))
+    return sorted(marks, key=lambda mark: mark[0])  # marks of the same time keep their order
 
 
 def record(
     target,
     scenario: list[str] | None,
-    interval: float,
-    duration: float | None,
-    label: str,
+    interval: float = 0.1,
+    duration: float | None = None,
+    label: str = "",
     settle: float = 0.0,
-) -> tuple[Run, int]:
+    scenario_log: Path | None = None,
+    **options,
+) -> Run:
     """Samples `target` (a psutil.Process) until the scenario command ends, the target ends, `duration`
-    passes or Ctrl-C. Samples go on for `settle` seconds after the scenario ends. Gives the run and the
-    scenario's exit code."""
-    import psutil
-
+    passes or Ctrl-C. Samples go on for `settle` seconds after the scenario ends. Other options go to
+    Popen for the scenario."""
+    sampler = Sampler(target)
+    first = sampler.sample()
+    if first is None:
+        raise CannotMeasure("the process to record has ended")
     with tempfile.TemporaryDirectory() as folder:
         marks_path = Path(folder) / "marks"
         marks_path.touch()
         run = Run(label=label, start=time.time(), command=shlex.join(scenario) if scenario else "")
-        last_cpu, _ = sample_tree(target)
-        last_time = time.monotonic()
-        origin = last_time
+        origin = last_time = time.monotonic()
+        last_cpu = first[0]
         child = None
         if scenario:
-            child = subprocess.Popen(scenario, env={**os.environ, MARKS_ENV: str(marks_path)})
-        code, ended_at = 0, None
+            child = launch(scenario, scenario_log, env={**os.environ, MARKS_ENV: str(marks_path)}, **options)
         try:
             while True:
-                time.sleep(interval)
-                now = time.monotonic()
-                try:
-                    cpu_seconds, rss = sample_tree(target)
-                except psutil.NoSuchProcess:
+                due = time.monotonic() + interval
+                if child is not None and run.scenario_end is None:
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        run.exit_code = child.wait(interval)
+                        run.scenario_end = time.monotonic() - origin
+                        run.status = "ok" if run.exit_code == 0 else "failed"
+                time.sleep(max(0.0, due - time.monotonic()))
+                sample, now = sampler.sample(), time.monotonic()
+                if sample is None:
+                    if scenario:  # also in the settle time
+                        run.status = "died"
                     break
+                cpu, rss, disk, requested = sample
                 run.times.append(now - origin)
-                run.cpu.append(max(0.0, 100 * (cpu_seconds - last_cpu) / (now - last_time)))
-                run.memory.append(rss / 2**20)
-                last_cpu, last_time = cpu_seconds, now
-                if not target.is_running():
+                run.cpu.append(max(0.0, 100 * (cpu - last_cpu) / (now - last_time)))
+                run.memory.append(rss / MIB)
+                run.disk.append(None if disk is None else (disk - (first[2] or 0)) / MIB)
+                run.requested.append(None if requested is None else (requested - (first[3] or 0)) / MIB)
+                last_cpu, last_time = cpu, now
+                if run.scenario_end is not None and now - origin - run.scenario_end >= settle:
                     break
                 if duration is not None and now - origin >= duration:
                     break
-                if child is not None and ended_at is None and child.poll() is not None:
-                    code, ended_at = child.returncode, now
-                if ended_at is not None and now - ended_at >= settle:
-                    break
         except KeyboardInterrupt:
-            pass
+            if scenario:
+                run.status = "interrupted"
         finally:
-            if child is not None and child.poll() is None:
-                child.terminate()
-                code = child.wait()
+            if child is not None:
+                stop(child)
         run.marks = read_marks(marks_path, run.start)
-    return run, code
+    return run
+
+
+def read_log(run: Run, log: Path, messages: list[str]) -> None:
+    """Takes the time to load a plane, and marks for some protocol messages, from the backend's output."""
+    text = log.read_text(errors="replace")
+    loads = [float(ms) for ms in re.findall(r"\[performance\] Load .* to cache in ([\d.]+) ms", text)]
+    run.plane_load_ms = statistics.median(loads) if loads else None
+    if not messages:
+        return
+    found = re.findall(r"^\[(\S+ [\d:.]+)Z\].*\[protocol\] (?:<==|==>) (\w+)", text, re.MULTILINE)
+    marks = [
+        (datetime.fromisoformat(stamp).replace(tzinfo=UTC).timestamp() - run.start, name)
+        for stamp, name in found
+        if name in messages
+    ]
+    if not marks:
+        warn("no message to mark: start the backend with --log_protocol_messages --verbosity 5")
+    run.marks = sorted(run.marks + [mark for mark in marks if mark[0] >= 0], key=lambda mark: mark[0])
+
+
+# ---------------------------------------------------------------------------------------------------
+# Page cache: a file that is in it is not read from the disk again
+
+
+def image_files(path: Path) -> list[Path]:
+    """The file, or the files of an image that is a folder, such as a CASA image or a Zarr store."""
+    if not path.exists():
+        raise CannotMeasure(f"{path} does not exist")
+    return [file for file in sorted(path.rglob("*")) if file.is_file()] if path.is_dir() else [path]
+
+
+@contextlib.contextmanager
+def mapped(path: Path, size: int):
+    """The C library and the address of a read-only mapping of a file, which does not read the file."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, *[ctypes.c_int] * 3, ctypes.c_longlong]
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+    with path.open("rb") as file:
+        address = libc.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, file.fileno(), 0)
+    if address == ctypes.c_void_p(-1).value:
+        raise CannotMeasure(f"cannot map {path}: {os.strerror(ctypes.get_errno())}")
+    try:
+        yield libc, address
+    finally:
+        libc.munmap(address, size)
+
+
+def cached_part(image: Path, first: float = math.inf) -> float | None:
+    """The part of an image, or of the first bytes of its files, in the page cache: 0 to 1, or None if the
+    system does not tell."""
+    pages = resident = 0
+    for file in image_files(image):
+        size = min(file.stat().st_size, first)
+        if size == 0:
+            continue
+        # Linux says that every page is resident if the user neither owns nor can write the file.
+        if sys.platform != "darwin" and file.stat().st_uid != os.geteuid() and not os.access(file, os.W_OK):
+            return None
+        with mapped(file, size) as (libc, address):
+            states = ctypes.create_string_buffer(math.ceil(size / mmap.PAGESIZE))
+            if libc.mincore(address, size, states) != 0:
+                return None
+            pages += len(states)
+            resident += sum(state & 1 for state in states.raw)
+    return resident / pages if pages else None
+
+
+def drop_from_cache(image: Path) -> None:
+    for file in image_files(image):
+        size = file.stat().st_size
+        if size == 0:
+            continue
+        if sys.platform == "darwin":
+            with mapped(file, size) as (libc, address):
+                libc.msync(address, size, 2)  # MS_INVALIDATE
+        else:
+            with file.open("rb") as opened:
+                os.fsync(opened.fileno())  # pages that are not written yet would stay
+                os.posix_fadvise(opened.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def read_file(path: Path, size: int | None = None) -> int:
+    """Reads a file, or its first bytes, in blocks of 4 MiB."""
+    done, block = 0, bytearray(4 * MIB)
+    with path.open("rb", buffering=0) as file:
+        while size is None or done < size:
+            view = memoryview(block)[: len(block) if size is None else min(len(block), size - done)]
+            count = file.readinto(view)
+            if not count:
+                break
+            done += count
+    return done
+
+
+def prepare_image(image: Path | None, cache: str) -> tuple[float | None, float | None]:
+    """Sets the cache state of the image before a run, and gives its size in MiB and its part in the cache."""
+    if image is None:
+        return None, None
+    if cache == "cold":
+        drop_from_cache(image)
+    elif cache == "warm":
+        for file in image_files(image):
+            read_file(file)
+    check_cache(image, cache)
+    return sum(file.stat().st_size for file in image_files(image)) / MIB, cached_part(image)
+
+
+def check_cache(image: Path, cache: str, first: float = math.inf) -> None:
+    """Fails if the image is not in the cache state that was asked for."""
+    part = cached_part(image, first)
+    if cache != "keep" and part is None:
+        warn(f"cannot check the page cache: you neither own nor can write {image}")
+    elif (cache == "cold" and part > 0.01) or (cache == "warm" and part < 0.99):
+        raise CannotMeasure(f"{part:.0%} of {image} is in the page cache, with --cache {cache}")
 
 
 # ---------------------------------------------------------------------------------------------------
 # Files
 
+CSV_COLUMNS = {
+    "time_s": "times",
+    "cpu_percent": "cpu",
+    "memory_mib": "memory",
+    "disk_mib": "disk",
+    "requested_mib": "requested",
+}
+CSV_FIELDS = {
+    "label": str,
+    "start": float,
+    "command": str,
+    "status": str,
+    "exit_code": int,
+    "scenario_end": float,
+    "image_mib": float,
+    "cached": float,
+    "plane_load_ms": float,
+}
+
 
 def write_run(run: Run, path: Path) -> None:
     with path.open("w", newline="") as file:
-        file.write(f"# carta-usage {VERSION}\n# label {run.label}\n# start {run.start:.3f}\n")
-        if run.command:
-            # A command can hold line breaks, as python -c can: keep it on one line.
-            file.write(f"# command {' '.join(run.command.splitlines())}\n")
+        file.write(f"# carta-usage {VERSION}\n")
+        for name in CSV_FIELDS:
+            value = getattr(run, name)
+            if value not in (None, ""):
+                # A command can hold line breaks, as python -c can: keep it on one line.
+                file.write(f"# {name} {' '.join(str(value).splitlines())}\n")
         for when, label in run.marks:
             file.write(f"# mark {when:.3f} {label}\n")
         writer = csv.writer(file)
-        writer.writerow(["time_s", "cpu_percent", "memory_mb"])
-        for row in zip(run.times, run.cpu, run.memory):
-            writer.writerow([f"{row[0]:.3f}", f"{row[1]:.1f}", f"{row[2]:.1f}"])
+        writer.writerow(CSV_COLUMNS)
+        for row in zip(*(getattr(run, name) for name in CSV_COLUMNS.values())):
+            writer.writerow(["" if value is None else f"{value:.3f}" for value in row])
 
 
 def read_run(path: Path) -> Run:
@@ -219,143 +456,257 @@ def read_run(path: Path) -> Run:
     for line in path.read_text().splitlines():
         if line.startswith("#"):
             key, _, value = line[1:].strip().partition(" ")
-            if key == "label":
-                run.label = value
-            elif key == "start":
-                run.start = float(value)
-            elif key == "command":
-                run.command = value
+            if key in CSV_FIELDS:
+                setattr(run, key, CSV_FIELDS[key](value))
             elif key == "mark":
                 when, _, label = value.partition(" ")
                 run.marks.append((float(when), label))
         elif line.strip():
             rows.append(line)
-    for row in csv.DictReader(rows):
-        run.times.append(float(row["time_s"]))
-        run.cpu.append(float(row["cpu_percent"]))
-        run.memory.append(float(row["memory_mb"]))
+    reader = csv.DictReader(rows)
+    if reader.fieldnames != list(CSV_COLUMNS):
+        raise CannotMeasure(f"{path} is not a recording of carta-usage {VERSION}")
+    for row in reader:
+        for column, name in CSV_COLUMNS.items():
+            getattr(run, name).append(float(row[column]) if row[column] else None)
     return run
 
 
 # ---------------------------------------------------------------------------------------------------
 # Figures
 
+COLUMNS = {
+    "time": ("Time (s)", "{:.1f}"),  # until the scenario ends
+    "cpu_time": ("CPU time (s)", "{:.1f}"),  # CPU seconds, all cores
+    "peak_cpu": ("Peak CPU (%)", "{:.0f}"),
+    "start_memory": ("Start memory (MiB)", "{:.0f}"),
+    "peak_memory": ("Peak memory (MiB)", "{:.0f}"),
+    "end_memory": ("End memory (MiB)", "{:.0f}"),
+    "disk_read": ("Read from disk (MiB)", "{:.0f}"),
+    "requested_read": ("Read in all (MiB)", "{:.0f}"),
+    "plane_load": ("Plane load (ms)", "{:.1f}"),
+}
 
-@dataclass
-class Figures:
-    duration: float  # s
-    cpu_time: float  # CPU seconds, all cores
-    peak_cpu: float  # %
-    start_memory: float  # MB, first sample
-    peak_memory: float  # MB
-    end_memory: float  # MB, last sample
 
-
-def figures(run: Run) -> Figures:
+def figures(run: Run) -> dict[str, float | None]:
     if not run.times:
-        raise SystemExit(f"carta-usage: {run.label} has no samples")
-    cpu_time, previous = 0.0, 0.0
-    for when, cpu in zip(run.times, run.cpu):
-        cpu_time += cpu / 100 * (when - previous)
-        previous = when
-    return Figures(
-        duration=run.times[-1],
-        cpu_time=cpu_time,
-        peak_cpu=max(run.cpu),
-        start_memory=run.memory[0],
-        peak_memory=max(run.memory),
-        end_memory=run.memory[-1],
-    )
+        raise CannotMeasure(f"{run.label} has no samples")
+    steps = zip(run.times, [0.0, *run.times], run.cpu)
+    return {
+        "time": run.times[-1] if run.scenario_end is None else run.scenario_end,
+        "cpu_time": sum(cpu / 100 * (when - before) for when, before, cpu in steps),
+        "peak_cpu": max(run.cpu),
+        "start_memory": run.memory[0],
+        "peak_memory": max(run.memory),
+        "end_memory": run.memory[-1],
+        "disk_read": run.disk[-1],
+        "requested_read": run.requested[-1],
+        "plane_load": run.plane_load_ms,
+    }
 
 
-COLUMNS = [
-    ("duration", "Time (s)", "{:.1f}"),
-    ("cpu_time", "CPU time (s)", "{:.1f}"),
-    ("peak_cpu", "Peak CPU (%)", "{:.0f}"),
-    ("start_memory", "Start memory (MB)", "{:.0f}"),
-    ("peak_memory", "Peak memory (MB)", "{:.0f}"),
-    ("end_memory", "End memory (MB)", "{:.0f}"),
-]
+def median_figures(runs: list[Run]) -> dict[str, float | None]:
+    values = [figures(run) for run in runs]
+    return {
+        key: None if any(value[key] is None for value in values) else statistics.median(value[key] for value in values)
+        for key in COLUMNS
+    }
 
 
-def table(rows: list[tuple[str, Figures]]) -> str:
+def markdown(rows: list[list[str]]) -> str:
+    lines = ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join([lines[0], "|---" * len(rows[0]) + "|", *lines[1:]])
+
+
+def table(runs: list[Run]) -> str:
     """A Markdown table, one row for each run."""
-    lines = ["| Run | " + " | ".join(title for _, title, _ in COLUMNS) + " |", "|---" * (len(COLUMNS) + 1) + "|"]
-    for name, values in rows:
-        cells = [form.format(getattr(values, key)) for key, _, form in COLUMNS]
-        lines.append(f"| {name} | " + " | ".join(cells) + " |")
-    return "\n".join(lines)
+    values = [figures(run) for run in runs]
+    known = [key for key in COLUMNS if any(value[key] is not None for value in values)]
+    rows = [["Run", *(COLUMNS[key][0] for key in known)]]
+    for run, value in zip(runs, values):
+        cells = ["n/a" if value[key] is None else COLUMNS[key][1].format(value[key]) for key in known]
+        rows.append([run.label if run.status == "ok" else f"{run.label} ({run.status})", *cells])
+    return markdown(rows)
 
 
-def median_figures(runs: list[Figures]) -> Figures:
-    return Figures(**{key: statistics.median(getattr(run, key) for run in runs) for key, _, _ in COLUMNS})
+def compare_figures(baseline: list[Run], change: list[Run]) -> dict[str, dict]:
+    """For each figure: both medians, the difference, the lowest and highest value of each build, and
+    whether the difference is larger than both spreads (None with one run of a build)."""
+    before, after = median_figures(baseline), median_figures(change)
+    result = {}
+    for key, (title, _) in COLUMNS.items():
+        if before[key] is None or after[key] is None:
+            continue
+        spreads = []
+        for runs in (baseline, change):
+            values = [figures(run)[key] for run in runs]
+            spreads.append([min(values), max(values)])
+        difference = after[key] - before[key]
+        larger = None
+        if min(len(baseline), len(change)) > 1:
+            larger = abs(difference) > max(high - low for low, high in spreads)
+        result[key] = {
+            "title": title,
+            "baseline": before[key],
+            "change": after[key],
+            "difference": difference,
+            "difference_percent": 100 * difference / before[key] if before[key] else None,
+            "baseline_spread": spreads[0],
+            "change_spread": spreads[1],
+            "larger_than_spread": larger,
+        }
+    return result
 
 
-def spread(runs: list[Figures], key: str, form: str) -> str:
-    """The lowest and highest value of a figure over runs."""
-    values = [getattr(run, key) for run in runs]
-    return f"{form.format(min(values))} to {form.format(max(values))}"
-
-
-def comparison(baseline: list[Figures], change: list[Figures]) -> str:
-    """Medians of both builds, the change in percent, and the spread (lowest to highest) of each."""
-    base, new = median_figures(baseline), median_figures(change)
-    lines = [
-        (
-            f"| Figure | Baseline (median of {len(baseline)}) | Change (median of {len(change)}) | Difference | "
-            "Baseline spread | Change spread |"
-        ),
-        "|---|---|---|---|---|---|",
+def comparison(baseline: list[Run], change: list[Run], left_out: list[Run]) -> str:
+    rows = [
+        [
+            "Figure",
+            f"Baseline (median of {len(baseline)})",
+            f"Change (median of {len(change)})",
+            "Difference",
+            "Larger than the spread",
+            "Baseline spread",
+            "Change spread",
+        ]
     ]
-    for key, title, form in COLUMNS:
-        before, after = getattr(base, key), getattr(new, key)
-        diff = f"{100 * (after - before) / before:+.1f}%" if before else "n/a"
-        lines.append(
-            f"| {title} | {form.format(before)} | {form.format(after)} | {diff} | {spread(baseline, key, form)} | "
-            f"{spread(change, key, form)} |"
+    for key, values in compare_figures(baseline, change).items():
+        form = COLUMNS[key][1].format
+        percent = values["difference_percent"]
+        rows.append(
+            [
+                values["title"],
+                form(values["baseline"]),
+                form(values["change"]),
+                "n/a" if percent is None else f"{percent:+.1f}%",
+                {True: "yes", False: "no", None: "n/a"}[values["larger_than_spread"]],
+                *(f"{form(low)} to {form(high)}" for low, high in (values["baseline_spread"], values["change_spread"])),
+            ]
         )
-    return "\n".join(lines)
+    text = markdown(rows)
+    if left_out:
+        text += "\n\nLeft out: " + ", ".join(f"{run.label} ({reason(run)})" for run in left_out) + "."
+    return text
 
 
-def plot(runs: list[Run], output: Path, title: str | None = None) -> None:
-    """Draws the runs one above another on the same scales: CPU in red on the left, memory in blue on
-    the right, and each mark as a dashed line."""
+def reason(run: Run) -> str:
+    if run.status == "died":
+        return "the backend ended during the scenario"
+    return f"the scenario failed with code {run.exit_code}" if run.status == "failed" else run.status
+
+
+# ---------------------------------------------------------------------------------------------------
+# Chart
+
+COLORS = ["#257de0", "#f47230", "#4a3aa7", "#1a9e74", "#b8860b", "#c2408f"]
+INK, MUTED, GRID = "#222222", "#6b6b6b", "#e6e6e6"
+
+
+def headline(runs: list[Run]) -> str:
+    """The main figures of a build in one line."""
+    values = median_figures(runs)
+    text = f"{values['time']:.1f} s, CPU {values['cpu_time']:.1f} s, "
+    text += f"memory peak {values['peak_memory']:.0f}, end {values['end_memory']:.0f} MiB"
+    return text if values["disk_read"] is None else f"{text}, {values['disk_read']:.0f} MiB from disk"
+
+
+def footnote(groups: list[tuple[str, list[Run]]]) -> str:
+    """What the figures above the chart are, and the state of the page cache."""
+    counts = [len(runs) for _, runs in groups]
+    number = str(counts[0]) if len(set(counts)) == 1 else " and ".join(map(str, counts))
+    notes = [f"Medians of {number} runs; the thin lines are the other runs."] if max(counts) > 1 else []
+    cached = [run.cached for _, runs in groups for run in runs]
+    if None not in cached:
+        low, high = f"{min(cached):.0%}", f"{max(cached):.0%}"
+        notes.append(f"In the page cache before a run: {low if low == high else f'{low} to {high}'} of the image.")
+    return " ".join(notes)
+
+
+def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = None) -> None:
+    """Draws the groups of runs over each other in one color each: CPU, memory and, if known, the MiB read.
+    The first run of a group is a thick line, its others are thin. Bands show the first run's steps. If all
+    runs have steps, time starts at the first step, since scenarios do not start equally fast."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    time_max = max(run.times[-1] for run in runs if run.times) * 1.02
-    cpu_max = max(100.0, max(max(run.cpu) for run in runs if run.cpu)) * 1.1
-    memory_max = max(max(run.memory) for run in runs if run.memory) * 1.15
-    figure, panels = plt.subplots(len(runs), 1, figsize=(8, 3.6 * len(runs)), squeeze=False)
-    for panel, run in zip(panels[:, 0], runs):
-        values = figures(run)
-        panel.plot(run.times, run.cpu, color="red", linewidth=0.8)
-        panel.set_xlim(0, time_max)
-        panel.set_ylim(0, cpu_max)
-        panel.set_xlabel("time (s)")
-        panel.set_ylabel("CPU (%)", color="red")
-        panel.grid(True, color="#dddddd")
-        memory = panel.twinx()
-        memory.plot(run.times, run.memory, color="blue", linewidth=1.2)
-        memory.set_ylim(0, memory_max)
-        memory.set_ylabel("Memory (MB)", color="blue")
-        for when, label in run.marks:
-            panel.axvline(when, color="gray", linestyle="--", linewidth=0.8)
-            panel.text(
-                when, cpu_max * 0.98, f" {label}", rotation=90, va="top", ha="right", fontsize=8, color="#555555"
-            )
-        panel.set_title(
-            f"{run.label}: peak {values.peak_memory:.0f} MB, end {values.end_memory:.0f} MB, "
-            f"CPU time {values.cpu_time:.1f} s",
-            fontsize=10,
-        )
+    if len(groups) > len(COLORS):
+        raise CannotMeasure(f"a chart can show {len(COLORS)} runs at most")
+    everything = [run for _, runs in groups for run in runs]
+    panels = [("cpu", "CPU (%, 100 = one core)"), ("memory", "Memory, resident (MiB)")]
+    if any(run.disk[-1] is not None for run in everything):
+        panels.append(("disk", "Read since the start (MiB), from disk"))
+        if any(run.requested[-1] is not None for run in everything):
+            panels[-1] = ("disk", "Read since the start (MiB): solid from disk, dashed in all, with the page cache")
+    from_step = all(run.marks for run in everything)
+    zero = {id(run): run.marks[0][0] if from_step else 0.0 for run in everything}
+    end = max(run.times[-1] - zero[id(run)] for run in everything)
+    note = footnote(groups)
+    width, header = 9.0, 0.3 * bool(title) + 0.24 * (len(groups) + bool(note)) + 0.35
+    height = header + 1.75 * len(panels) + 0.45
+    figure, axes = plt.subplots(len(panels), 1, figsize=(width, height), sharex=True)
+    figure.subplots_adjust(left=0.08, right=0.98, top=1 - header / height, bottom=0.45 / height, hspace=0.3)
+
+    for axis, (name, heading) in zip(axes, panels):
+        for color, (_, runs) in zip(COLORS, groups):
+            for index, run in enumerate(runs):
+                style = {"color": color, "linewidth": 0.7 if index else 1.7, "alpha": 0.6 if index else 1}
+                times = [when - zero[id(run)] for when in run.times]
+                axis.plot(times, [math.nan if value is None else value for value in getattr(run, name)], **style)
+                if name == "disk" and run.requested[-1] is not None:
+                    axis.plot(times, run.requested, linestyle="--", **style)
+        axis.set_title(heading, loc="left", fontsize=10, color=INK, pad=4)
+        axis.grid(True, axis="y", color=GRID, linewidth=0.8)
+        axis.tick_params(colors=MUTED)
+        for side, spine in axis.spines.items():
+            spine.set_visible(side in ("left", "bottom"))
+            spine.set_color("#bbbbbb")
+        axis.set_xlim(0, end)
+        axis.set_ylim(0, max(axis.get_ylim()[1], 1))
+    axes[-1].set_xlabel("time since the first step (s)" if from_step else "time (s)", color=INK)
+    size = everything[0].image_mib
+    if len(panels) == 3 and size:
+        axes[2].set_ylim(0, max(axes[2].get_ylim()[1], size * 1.25))
+        axes[2].axhline(size, color=MUTED, linewidth=0.8, linestyle=":")
+        axes[2].text(end, size, "size of the image ", va="bottom", ha="right", fontsize=8.5, color=MUTED)
+    draw_steps(axes, everything[0], zero[id(everything[0])], end)
+
     if title:
-        figure.suptitle(title)
-    figure.tight_layout()
-    figure.savefig(output, dpi=120)
+        figure.text(0.08, 1 - 0.1 / height, title, va="top", fontsize=11.5, color=INK, weight="bold")
+    line = 1 - (0.3 * bool(title) + 0.12) / height
+    left = 0.115 + 0.0095 * max(len(name) for name, _ in groups)
+    for color, (name, runs) in zip(COLORS, groups):
+        figure.text(0.08, line, f"■ {name}", va="top", fontsize=9.5, color=color, weight="bold")
+        figure.text(left, line, headline(runs), va="top", fontsize=9.5, color=INK)
+        line -= 0.24 / height
+    figure.text(0.08, line, note, va="top", fontsize=8.5, color=MUTED)
+    figure.savefig(output, dpi=110)
     plt.close(figure)
+
+
+def draw_steps(axes, run: Run, zero: float, end: float) -> None:
+    """Shades every other step in all panels, and names the steps in the first one, in rows if they are short."""
+    if not run.marks:
+        return
+    starts = [when - zero for when, _ in run.marks]
+    ends = [*starts[1:], end if run.scenario_end is None else max(starts[-1], run.scenario_end - zero)]
+    row_ends = [0.0] * 4
+    character = end * 0.0085  # the width of a letter on the time axis, about
+    for index, (when, (_, label), until) in enumerate(zip(starts, run.marks, ends)):
+        if index % 2 == 0:
+            for axis in axes:
+                axis.axvspan(when, until, color="#f2f2f2", zorder=0, linewidth=0)
+        length = len(label) * character
+        left = max(0.0, min((when + until) / 2 - length / 2, end - length))
+        row = next((row for row, used in enumerate(row_ends) if used <= left), None)
+        if row is None:  # no room for this name
+            continue
+        row_ends[row] = left + length + 2 * character
+        transform = axes[0].get_xaxis_transform()
+        axes[0].text(left, 0.97 - 0.11 * row, label, transform=transform, va="top", fontsize=8.5, color=MUTED)
+    rows = sum(used > 0 for used in row_ends)
+    axes[0].set_ylim(0, axes[0].get_ylim()[1] / (1 - 0.12 * rows))
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -410,83 +761,159 @@ def make_image(path: Path, width: int, height: int, depth: int, seed: int) -> No
 # Commands
 
 
-def target_of(args, launched: subprocess.Popen | None):
-    import psutil
+def warn(text: str) -> None:
+    print(f"carta-usage: {text}", file=sys.stderr)
 
-    if launched is not None:
-        return psutil.Process(launched.pid)
-    if args.pid:
-        return psutil.Process(args.pid)
-    process = find_listener(args.port)
-    if process is None:
-        raise SystemExit(f"carta-usage: no process of yours listens on port {args.port}")
-    return process
+
+def run_json(run: Run) -> dict:
+    """A run without its samples."""
+    samples = set(CSV_COLUMNS.values())
+    return {**{key: value for key, value in asdict(run).items() if key not in samples}, "figures": figures(run)}
+
+
+def exit_code(runs: list[Run]) -> int:
+    states = {run.status for run in runs}
+    return 130 if "interrupted" in states else 2 if "died" in states else 1 if "failed" in states else 0
 
 
 def command_record(args) -> int:
+    import psutil
+
     if not (args.pid or args.port or args.launch):
-        raise SystemExit("carta-usage: give --pid, --port or --launch")
-    launched = launch(args.launch) if args.launch else None
-    try:
-        if launched is not None and args.port:
-            wait_for_port(args.port, args.ready_timeout, launched)
-        target = target_of(args, launched)
-        run, code = record(
-            target, args.scenario, args.interval, args.duration, args.label or args.output.stem, args.settle
-        )
-    finally:
-        if launched is not None:
-            stop(launched)
+        raise CannotMeasure("give --pid, --port or --launch")
+    label = args.label or args.output.stem
+
+    def measure(target) -> Run:
+        size, cached = prepare_image(args.image, args.cache)
+        # The scenario writes to stderr then, to keep its output out of the JSON.
+        options = {"stdout": 2} if args.json and args.scenario else {}
+        run = record(target, args.scenario, args.interval, args.duration, label, args.settle, **options)
+        run.image_mib, run.cached = size, cached
+        return run
+
+    if args.launch:
+        log = args.output.with_suffix(".log")
+        with backend(args.launch, args.port, args.ready_timeout, log) as process:
+            run = measure(psutil.Process(process.pid))
+        read_log(run, log, args.mark_messages)
+    else:
+        try:
+            run = measure(psutil.Process(args.pid) if args.pid else find_listener(args.port))
+        except psutil.NoSuchProcess as error:
+            raise CannotMeasure(f"there is no process {args.pid}") from error
     write_run(run, args.output)
-    print(table([(run.label, figures(run))]))
-    return code
+    if run.status == "interrupted":
+        warn("interrupted")
+        return exit_code([run])
+    print(json.dumps(run_json(run), indent=2) if args.json else table([run]))
+    if run.status != "ok":
+        warn(reason(run))
+    return exit_code([run])
 
 
 def command_plot(args) -> int:
     runs = [read_run(path) for path in args.runs]
-    for run, label in zip(runs, args.label or []):
-        run.label = label
-    plot(runs, args.output, args.title)
+    if args.label and len(args.label) != len(runs):
+        raise CannotMeasure("give one --label for each run")
+    plot(
+        [(label, [run]) for label, run in zip(args.label or [run.label for run in runs], runs)], args.output, args.title
+    )
     print(f"Wrote {args.output}")
     return 0
 
 
 def command_summary(args) -> int:
-    print(table([(run.label, figures(run)) for run in (read_run(path) for path in args.runs)]))
+    runs = [read_run(path) for path in args.runs]
+    print(json.dumps([run_json(run) for run in runs], indent=2) if args.json else table(runs))
     return 0
 
 
 def command_compare(args) -> int:
+    import psutil
+
     if not args.scenario:
-        raise SystemExit("carta-usage: give the scenario command after --")
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, list[Figures]] = {"baseline": [], "change": []}
-    first: dict[str, Run] = {}
-    failed = 0
+        raise CannotMeasure("give the scenario command after --")
+    folder = args.output_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    if any(folder.glob("baseline-*")) or any(folder.glob("change-*")):
+        raise CannotMeasure(f"{folder} holds an earlier comparison: give another folder")
+    runs: dict[str, list[Run]] = {build: [] for build in BUILDS}
     for index in range(1, args.runs + 1):
         # Alternate the builds, so that a slow drift of the machine falls on both.
-        order = ["baseline", "change"] if index % 2 else ["change", "baseline"]
-        for build in order:
-            launched = launch(getattr(args, build))
-            try:
-                wait_for_port(args.port, args.ready_timeout, launched)
-                target = target_of(argparse.Namespace(pid=None, port=args.port), launched)
-                run, code = record(target, args.scenario, args.interval, None, f"{build} {index}", args.settle)
-            finally:
-                stop(launched)
-            write_run(run, args.output_dir / f"{build}-{index}.csv")
-            if code != 0:
-                failed += 1
-                print(f"carta-usage: the scenario failed with code {code} on {build} run {index}", file=sys.stderr)
-            results[build].append(figures(run))
-            first.setdefault(build, run)
-            print(f"{build} {index}: {table([(build, results[build][-1])]).splitlines()[-1]}", flush=True)
-    report = comparison(results["baseline"], results["change"])
-    (args.output_dir / "comparison.md").write_text(report + "\n")
-    plot([first["baseline"], first["change"]], args.output_dir / "comparison.png", "Baseline and change, run 1")
-    print(report)
-    print(f"Wrote {args.output_dir}")
-    return 1 if failed else 0
+        for build in BUILDS if index % 2 else reversed(BUILDS):
+            name = f"{build}-{index}"
+            log = folder / f"{name}.log"
+            with backend(getattr(args, build), args.port, args.ready_timeout, log) as process:
+                size, cached = prepare_image(args.image, args.cache)
+                run = record(
+                    psutil.Process(process.pid),
+                    args.scenario,
+                    args.interval,
+                    label=name,
+                    settle=args.settle,
+                    scenario_log=folder / f"{name}.scenario.log",
+                )
+            run.image_mib, run.cached = size, cached
+            read_log(run, log, args.mark_messages)
+            write_run(run, folder / f"{name}.csv")
+            if run.status == "interrupted":
+                warn("interrupted")
+                return exit_code([run])
+            runs[build].append(run)
+            if not args.json:
+                print(f"{name}: {reason(run)}", flush=True)
+            if run.status != "ok":
+                warn(f"{name}: {reason(run)}, see {folder / name}.log and {folder / name}.scenario.log")
+    good = {build: [run for run in runs[build] if run.status == "ok"] for build in BUILDS}
+    left_out = [run for build in BUILDS for run in runs[build] if run.status != "ok"]
+    code = exit_code(left_out)
+    summary = {
+        "exit_code": code,
+        "baseline": {"command": args.baseline, "runs": len(good["baseline"])},
+        "change": {"command": args.change, "runs": len(good["change"])},
+        "scenario": shlex.join(args.scenario),
+        "left_out": [{"run": run.label, "reason": reason(run)} for run in left_out],
+        "figures": {},
+    }
+    report = "No comparison: every run of a build was left out."
+    if all(good.values()):
+        summary["figures"] = compare_figures(good["baseline"], good["change"])
+        report = comparison(good["baseline"], good["change"], left_out)
+        title = args.title or "Baseline and change"
+        plot([(build, good[build]) for build in BUILDS], folder / "comparison.png", title)
+    (folder / "comparison.md").write_text(report + "\n")
+    (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2) if args.json else f"\n{report}\n\nWrote {folder}")
+    return code
+
+
+def command_read_speed(args) -> int:
+    if not args.file.is_file():
+        raise CannotMeasure(f"{args.file} is not a file")
+    size = round(args.size * MIB) if args.size else None
+    result = {}
+    for cache in ("cold", "warm"):
+        seconds = []
+        for _ in range(args.runs):
+            drop_from_cache(args.file)
+            if cache == "warm":
+                read_file(args.file, size)
+            check_cache(args.file, cache, size or math.inf)
+            start = time.perf_counter()
+            done = read_file(args.file, size)
+            seconds.append(time.perf_counter() - start)
+        middle = statistics.median(seconds)
+        result[cache] = {"mib": done / MIB, "ms": 1000 * middle, "mib_per_s": done / MIB / middle}
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+    rows = [["Plain read", "Size (MiB)", f"Time (ms, median of {args.runs})", "Speed (MiB/s)"]]
+    for cache, name in (("cold", "from the disk"), ("warm", "from the page cache")):
+        rows.append(
+            [name, *(f"{result[cache][key]:.{digits}f}" for key, digits in (("mib", 0), ("ms", 1), ("mib_per_s", 0)))]
+        )
+    print(markdown(rows))
+    return 0
 
 
 def command_make_image(args) -> int:
@@ -503,8 +930,16 @@ def split_scenario(argv: list[str]) -> tuple[list[str], list[str] | None]:
     return argv, None
 
 
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
 def parser() -> argparse.ArgumentParser:
-    main = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    description, _, codes = __doc__.partition("\n\n")
+    main = argparse.ArgumentParser(description=description, epilog=codes.strip().splitlines()[-1])
     main.add_argument("--version", action="version", version=f"carta-usage {VERSION}")
     commands = main.add_subparsers(dest="command", required=True)
 
@@ -516,6 +951,24 @@ def parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--ready-timeout", type=float, default=60, help="seconds to wait for the port to open (default 60)"
         )
+        sub.add_argument("--image", type=Path, help="the image that the scenario reads, to report its cache state")
+        sub.add_argument(
+            "--cache",
+            choices=["keep", "cold", "warm"],
+            default="keep",
+            help="before a run, drop --image from the page cache (cold) or read it once (warm)",
+        )
+        sub.add_argument(
+            "--mark-messages",
+            type=lambda text: text.split(","),
+            default=[],
+            metavar="NAME,...",
+            help="mark these protocol messages of the backend's output, such as OPEN_FILE,CLOSE_FILE",
+        )
+        as_json(sub)
+
+    def as_json(sub):
+        sub.add_argument("--json", action="store_true", help="print JSON instead of a table")
 
     sub = commands.add_parser(
         "record", help="record a process while a scenario runs", description="Usage: record [options] [-- scenario]"
@@ -523,21 +976,22 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--pid", type=int, help="the process to record")
     sub.add_argument("--port", type=int, help="the port the process listens on: finds it, or waits for --launch")
     sub.add_argument("--launch", help="a command that starts the process to record; it is stopped at the end")
-    sub.add_argument("--duration", type=float, help="stop after this many seconds")
-    sub.add_argument("--label", help="the name of the run in plots and tables (default: the file name)")
+    sub.add_argument("--duration", type=float, help="without a scenario, stop after this many seconds")
+    sub.add_argument("--label", help="the name of the run in charts and tables (default: the file name)")
     sub.add_argument("-o", "--output", type=Path, required=True, help="the CSV file to write")
     sampling(sub)
     sub.set_defaults(handler=command_record)
 
-    sub = commands.add_parser("plot", help="draw runs one above another")
+    sub = commands.add_parser("plot", help="draw runs over each other")
     sub.add_argument("runs", type=Path, nargs="+", help="CSV files from record or compare")
     sub.add_argument("--label", action="append", help="a name for each run, in order (default: its label)")
-    sub.add_argument("--title", help="a title above the panels")
+    sub.add_argument("--title", help="a title above the chart")
     sub.add_argument("-o", "--output", type=Path, required=True, help="the image to write, such as runs.png or .svg")
     sub.set_defaults(handler=command_plot)
 
     sub = commands.add_parser("summary", help="print the figures of runs")
     sub.add_argument("runs", type=Path, nargs="+", help="CSV files from record or compare")
+    as_json(sub)
     sub.set_defaults(handler=command_summary)
 
     sub = commands.add_parser(
@@ -548,10 +1002,18 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--baseline", required=True, help="the command that starts the baseline backend")
     sub.add_argument("--change", required=True, help="the command that starts the changed backend")
     sub.add_argument("--port", type=int, required=True, help="the port both backends listen on")
-    sub.add_argument("--runs", type=int, default=3, help="runs of each build (default 3)")
-    sub.add_argument("-o", "--output-dir", type=Path, required=True, help="the folder for the CSV files and report")
+    sub.add_argument("--runs", type=positive, default=3, help="runs of each build (default 3)")
+    sub.add_argument("--title", help="a title above the chart")
+    sub.add_argument("-o", "--output-dir", type=Path, required=True, help="a new folder for the runs and the report")
     sampling(sub)
     sub.set_defaults(handler=command_compare)
+
+    sub = commands.add_parser("read-speed", help="time a plain read of a file, from the disk and from the page cache")
+    sub.add_argument("file", type=Path, help="the file to read")
+    sub.add_argument("--size", type=float, help="MiB to read, such as the size of one plane (default: the whole file)")
+    sub.add_argument("--runs", type=positive, default=3, help="reads of each kind (default 3)")
+    as_json(sub)
+    sub.set_defaults(handler=command_read_speed)
 
     sub = commands.add_parser("make-image", help="write a float32 FITS image of noise")
     sub.add_argument("output", type=Path, help="the FITS file to write")
@@ -566,9 +1028,25 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     options, scenario = split_scenario(argv)
-    args = parser().parse_args(options)
+    main_parser = parser()
+    args = main_parser.parse_args(options)
     args.scenario = scenario
-    return args.handler(args)
+    if getattr(args, "cache", "keep") != "keep" and args.image is None:
+        main_parser.error("--cache needs --image")
+    if getattr(args, "mark_messages", None) and not (args.command == "compare" or args.launch):
+        main_parser.error("--mark-messages needs --launch")
+    if args.command == "record" and args.duration and scenario:
+        main_parser.error("--duration is for a recording without a scenario")
+    # As for Ctrl-C, stop the backend that this tool started.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        return args.handler(args)
+    except CannotMeasure as error:
+        warn(str(error))
+        return 2
+    except KeyboardInterrupt:
+        warn("interrupted")
+        return 130
 
 
 if __name__ == "__main__":

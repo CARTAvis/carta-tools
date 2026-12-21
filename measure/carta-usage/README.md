@@ -1,7 +1,7 @@
 # carta-usage
 
-Records the CPU and memory use of a CARTA backend while a scenario runs, and compares two builds. Use
-it to check that a pull request or a new feature does not use more CPU or memory than its baseline,
+Records the CPU, the memory and the file reads of a CARTA backend while a scenario runs, and compares
+two builds. Use it to check that a pull request or a new feature does not use more than its baseline,
 or to show where it does.
 
 The scenario is any command: an ICD-RxJS test, a carta_e2e_lite spec, or nothing at all while you
@@ -32,7 +32,9 @@ it records until the process ends, `--duration` passes or you press Ctrl-C:
 uv run carta-usage.py record --port 3002 -o manual.csv
 ```
 
-`record` prints the figures of the run and returns the scenario's exit code.
+`record` prints the figures of the run. With `--launch`, the backend's output goes to a `.log` file next
+to the CSV file. If the port is in use already, carta-usage stops, since the scenario would talk to the
+wrong process.
 
 | Option | Meaning |
 |---|---|
@@ -40,26 +42,35 @@ uv run carta-usage.py record --port 3002 -o manual.csv
 | `--launch COMMAND` | Start this process, record it, and stop it at the end (SIGTERM, then SIGKILL). |
 | `--port N` | With `--launch`, wait until the port opens before the scenario starts. Without it, record the process of yours that listens on the port. |
 | `--pid N` | Record this process. |
-| `--duration S` | Stop after this many seconds. |
+| `--duration S` | Without a scenario, stop after this many seconds. |
 | `--label TEXT` | The run's name in plots and tables. Default: the file name. |
 | `--interval S` | Seconds between samples. Default 0.1. |
 | `--settle S` | Seconds to go on sampling after the scenario ends, to see memory that stays. Default 2. |
 | `--ready-timeout S` | Seconds to wait for the port. Default 60. |
+| `--image PATH` | The image that the scenario reads, a file or a folder: report its size, and how much of it is in the page cache before the run. |
+| `--cache cold\|warm` | Before the run, drop `--image` from the page cache, or read it once. Default: leave it. |
+| `--mark-messages NAME,...` | With `--launch`, mark these protocol messages as steps. |
+| `--json` | Print JSON instead of a table. |
 
 ### Mark the steps of a scenario
 
 carta-usage sets `CARTA_USAGE_MARKS` to a file for the scenario. A line of the Unix time in seconds and
-a label marks a step, which `plot` draws as a dashed line. From a test in TypeScript:
+a label marks the start of a step, which `plot` shows as a band. From a test in TypeScript:
 
 ```ts
 appendFileSync(process.env.CARTA_USAGE_MARKS, `${Date.now() / 1000} image stats\n`);
 ```
 
-From a shell:
+From a shell, to a second:
 
 ```bash
 echo "$(date +%s) image loaded" >> "$CARTA_USAGE_MARKS"
 ```
+
+If you cannot change the scenario, take the steps from the backend's log: start it with
+`--log_protocol_messages --verbosity 5` and give `--mark-messages OPEN_FILE,SET_REGION,CLOSE_FILE`. The
+log holds the names of the messages but not their contents, so a message that comes often makes many
+steps.
 
 ### Plot and summarize runs
 
@@ -68,15 +79,19 @@ uv run carta-usage.py plot before.csv after.csv -o usage.png --title "Region sta
 uv run carta-usage.py summary before.csv after.csv
 ```
 
-`plot` draws each run in its own panel, one above another, on the same scales: CPU in red on the left
-axis, where 100% is one core, and memory in blue on the right axis. `summary` prints a Markdown table:
+`plot` draws the runs over each other, one color for each, in panels for the CPU, the memory and the
+MiB read from the disk. If all runs have steps, time starts at the first step. `summary` prints a
+Markdown table:
 
 | Figure | Meaning |
 |---|---|
-| Time | From the start of the recording to the last sample. |
+| Time | From the start of the scenario to its end, or to the last sample if there is no scenario. |
 | CPU time | CPU seconds over all cores: the area under the CPU curve. |
 | Peak CPU | The highest sample, in percent of one core. |
 | Start, peak and end memory | The resident memory (RSS) of the process and its children, at the first sample, at its highest and at the last sample. |
+| Read from disk | What the system fetched from the disk for the process. A file in the page cache adds nothing. |
+| Read in all | Linux only: what the process asked for with read calls, with what came from the page cache and from sockets, but without memory-mapped files. |
+| Plane load | With `--launch` and a backend that runs with `--log_performance --verbosity 5`: the median time to load a plane into the image cache. |
 
 ### Compare two builds
 
@@ -85,14 +100,56 @@ machine falls on both. Before each run it starts that build's backend, and after
 
 ```bash
 uv run carta-usage.py compare --runs 3 --port 3112 -o compare/ \
+    --image large_16384.fits --cache cold \
     --baseline "baseline/build/carta_backend <images> ... --port 3112" \
     --change "change/build/carta_backend <images> ... --port 3112" \
     -- npx rstest run src/performance/USAGE_REGION_STATS.test.ts
 ```
 
-It writes each run's CSV file, `comparison.md` with the median of each figure, the difference in
-percent and the spread between runs, and `comparison.png` with the first run of each build. A
-difference smaller than the spread is not a difference. `compare` returns 1 if a scenario failed.
+It writes to a new folder:
+
+| File | Content |
+|---|---|
+| `summary.json` | For each figure: both medians, the difference, the lowest and highest value of each build, and `larger_than_spread`. Also the runs left out, and why. |
+| `comparison.md` | The same as a Markdown table, for a pull request. |
+| `comparison.png` | All runs of both builds: the first run of each as a thick line. |
+| `baseline-1.csv`, `change-1.csv`, ... | The samples of each run. |
+| `baseline-1.log`, `baseline-1.scenario.log`, ... | The output of the backend and of the scenario. |
+
+A difference that is not larger than the spread between runs is not a difference. A run whose scenario
+failed, or whose backend ended, is left out of the medians.
+
+### Is there room to read faster?
+
+`read-speed` times a plain read of a file, from the disk and from the page cache:
+
+```bash
+uv run carta-usage.py read-speed large_16384.fits --size 1024
+```
+
+Give the size of one plane in MiB, and compare the result with "Plane load" of runs with `--cache cold`
+and with `--cache warm`. The plain read is the limit. Where the backend takes much longer from the page
+cache too, the time goes to the work after the read, not to the disk.
+
+"Read from disk" against the size of the image shows whether a backend reads more than it needs. It
+cannot show that a backend reads the same data again from the page cache. On Linux, "Read in all" can.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Measured. It does not say that the change is good: read the figures. |
+| 1 | A scenario failed. |
+| 2 | Not measured: a wrong option, a port in use, or a backend that did not start or ended early. |
+| 130, 143 | Stopped by Ctrl-C or SIGTERM. A backend that carta-usage started is stopped too. Ctrl-C is the normal end of a recording without a scenario, and gives 0. |
+
+### For agents
+
+- Run `compare` and check its exit code. Then read `summary.json`, or give `--json` to get it on stdout.
+- Report only differences with `larger_than_spread: true`. It is `null` with one run of a build.
+- Give `--image` with `--cache cold` or `--cache warm`, so that all runs start from the same state.
+- After exit code 1 or 2, read the `.scenario.log` and `.log` files of the run.
+- For a pull request, paste `comparison.md` and give the developer `comparison.png` to attach.
 
 ### Make a large test image
 
@@ -114,6 +171,13 @@ region and closing the image. It marks each step. Its comment lists its settings
 ## Notes
 
 - Measure on Release builds, on an otherwise quiet machine, with the same images for both builds.
+- Reads come from `proc_pid_rusage` on macOS and from `/proc/<pid>/io` on Linux, which is not reliable
+  for network file systems such as NFS.
+- `--cache cold` drops only the image, needs no root, and stops if the image stays in the cache. Linux
+  tells the state only for files that you own or can write; for others, carta-usage warns. A disk or a
+  file server can have a cache of its own, which it does not reach.
+- Do not take a read speed from the samples: a plane can load in less than one interval.
+- On macOS, RSS leaves out compressed memory, so a machine that is short of memory shows too little.
 - Memory is the resident set size (RSS), as psrecord and the system's process monitor show it. After a
   large calculation, the allocator often keeps the freed memory for reuse instead of returning it to
   the system, so the end memory can stay high without a leak. Run the scenario twice in one backend
