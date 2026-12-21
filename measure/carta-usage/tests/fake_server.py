@@ -29,7 +29,7 @@ if args.read:
     now = f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S.%f}"[:-3]
     print(f"[{now}Z] [CARTA] [debug] [protocol] <== OPEN_FILE")
     print(
-        f"[{now}Z] [debug] [performance] Load 2048x2048 image Z 0 pol. 0 to cache in 12.500 ms at 335.5 MPix/s",
+        f"[{now}Z] [debug] [performance] Load 4096x4096 image Z 0 pol. 0 to cache in 12.500 ms at 1342.2 MPix/s",
         flush=True,
     )
 while True:

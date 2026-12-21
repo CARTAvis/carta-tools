@@ -55,11 +55,18 @@ wrong process.
 ### Mark the steps of a scenario
 
 carta-usage sets `CARTA_USAGE_MARKS` to a file for the scenario. A line of the Unix time in seconds and
-a label marks the start of a step, which `plot` shows as a band. From a test in TypeScript:
+a label starts a step. It ends at the next line, or at the end of the scenario. A line with only a time
+ends a step without starting another, so that a pause does not count. From a test in TypeScript:
 
 ```ts
 appendFileSync(process.env.CARTA_USAGE_MARKS, `${Date.now() / 1000} image stats\n`);
+// ... ask for the statistics and wait for them
+appendFileSync(process.env.CARTA_USAGE_MARKS, `${Date.now() / 1000}\n`);
 ```
+
+carta-usage reads the counters of the backend a few ms after a line appears, so also a step that is
+shorter than `--interval` gets its own CPU time and MiB. The backend should be idle at a mark.
+
 
 From a shell, to a second:
 
@@ -80,8 +87,9 @@ uv run carta-usage.py summary before.csv after.csv
 ```
 
 `plot` draws the runs over each other, one color for each, in panels for the CPU, the memory and the
-MiB read from the disk. If all runs have steps, time starts at the first step. `summary` prints a
-Markdown table:
+MiB read from the disk. If all runs have steps, time starts at the first step, a row above the panels
+shows the steps of each run, and bars give their times. `summary` prints a Markdown table of the runs,
+and one of their steps with the time, the CPU time and the MiB read:
 
 | Figure | Meaning |
 |---|---|
@@ -91,8 +99,8 @@ Markdown table:
 | Start, peak and end memory | The resident memory (RSS) of the process and its children, at the first sample, at its highest and at the last sample. |
 | Read from disk | What the system fetched from the disk for the process. A file in the page cache adds nothing. |
 | Read in all | Linux only: what the process asked for with read calls, with what came from the page cache and from sockets, but without memory-mapped files. |
-| Plane load speed | With `--launch` and a backend that runs with `--log_performance --verbosity 5`: the median speed of loading a plane into the image cache, counted as float32 pixels. |
-| Of a plain read's speed | The speed above in percent of a plain read of as many bytes of `--image`: from the disk if the image was not in the page cache before the run, from the page cache if it was. |
+| Plane load speed | With `--launch` and a backend that runs with `--log_performance --verbosity 5`: the median speed of loading a plane into the image cache, counted as float32 pixels. Planes under 64 MiB are left out, since fixed costs of a few ms hide the speed. |
+| Of a plain read in one thread | The speed above in percent of a plain read of as many bytes of `--image`: from the disk if the image was not in the page cache before the run, from the page cache if it was. |
 
 ### Compare two builds
 
@@ -111,24 +119,32 @@ It writes to a new folder:
 
 | File | Content |
 |---|---|
-| `summary.json` | For each figure: both medians, the difference, the lowest and highest value of each build, and `larger_than_spread`. Also the runs left out, and why. |
-| `comparison.md` | The same as a Markdown table, for a pull request. |
-| `comparison.png` | All runs of both builds, the one nearest to the median time as a thick line, and the speed of loading a plane. |
+| `summary.json` | For each figure of the whole run and of each step: both medians, the difference, the lowest and highest value of each build, and `ranges_apart`. Also notes, such as on runs that were left out. |
+| `comparison.md` | The same as Markdown tables, for a pull request. |
+| `comparison.png` | All runs of both builds, the one nearest to the median time as a thick line, the time of each step, and the speed of loading a plane. |
 | `baseline-1.csv`, `change-1.csv`, ... | The samples of each run. |
 | `baseline-1.log`, `baseline-1.scenario.log`, ... | The output of the backend and of the scenario. |
 
-A difference that is not larger than the spread between runs is not a difference. A run whose scenario
-failed, or whose backend ended, is left out of the medians.
+Name the builds with `--baseline-label` and `--change-label`, such as by their commits. A run whose
+scenario failed, or whose backend ended, is left out of the medians.
+
+"Ranges apart" says whether every run of one build is above every run of the other. If not, these runs do
+not show a difference. If so, chance is still possible: 1 in 10 for a figure with 3 runs of each build,
+and 1 in 126 with `--runs 5`. It says nothing about whether a difference matters.
+
+Read the steps first. The time of the whole run also holds the pauses of the scenario and the start of
+its own program, and hides how much faster a step became.
 
 ### Is there room to read faster?
 
 Start the backends with `--log_performance --verbosity 5` and give `--image`. After the runs, carta-usage
-times a plain read of one plane, from the disk and from the page cache. The chart then shows these speeds
-next to those of the backends, and the table gives the backend's speed in percent of the plain read: at
-100% there is no room left. Run once with `--cache cold` and once with `--cache warm`. If the percentage is
-low from the page cache too, the time goes to the work after the read, not to the disk.
+times a plain read of one plane, from the disk and from the page cache, and takes the fastest of 5. The chart then shows these speeds
+next to those of the backends, and the table gives the backend's speed in percent of the plain read. Run
+once with `--cache cold` and once with `--cache warm`. If the percentage is low from the page cache too,
+the time goes to the work after the read, not to the disk.
 
-The plain read is a fair limit for uncompressed float32 FITS images. Compressed, chunked or other pixel
+The plain read is a yardstick, not a limit: it uses one thread, and a backend that reads in parallel can
+pass 100%. It is fair for uncompressed float32 FITS images. Compressed, chunked or other pixel
 types need another number of bytes for a plane, and an image that is a folder gets no plain read. To time
 one by hand:
 
@@ -151,7 +167,8 @@ cannot show that a backend reads the same data again from the page cache. On Lin
 ### For agents
 
 - Run `compare` and check its exit code. Then read `summary.json`, or give `--json` to get it on stdout.
-- Report only differences with `larger_than_spread: true`. It is `null` with one run of a build.
+- Read `steps` before `figures`. Report only differences with `ranges_apart: true`. It is `null` with one
+  run of a build.
 - Give `--image` with `--cache cold` or `--cache warm`, so that all runs start from the same state.
 - After exit code 1 or 2, read the `.scenario.log` and `.log` files of the run.
 - For a pull request, paste `comparison.md` and give the developer `comparison.png` to attach.
@@ -181,6 +198,9 @@ region and closing the image. It marks each step. Its comment lists its settings
 - `--cache cold` drops only the image, needs no root, and stops if the image stays in the cache. Linux
   tells the state only for files that you own or can write; for others, carta-usage warns. A disk or a
   file server can have a cache of its own, which it does not reach.
+- `--cache cold` is cold for the first step only: later steps find what earlier ones read. Give each step
+  a scenario of its own if its cold figures matter.
+- Peak CPU is noise for work that is shorter than `--interval`.
 - Do not take a read speed from the samples: a plane can load in less than one interval.
 - On macOS, RSS leaves out compressed memory, so a machine that is short of memory shows too little.
 - Memory is the resident set size (RSS), as psrecord and the system's process monitor show it. After a

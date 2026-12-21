@@ -44,7 +44,8 @@ def sleep(seconds: float) -> list[str]:
 
 
 def a_run(label="run", **values):
-    samples = {"times": [1, 2], "cpu": [100, 100], "memory": [50, 60], "disk": [None] * 2, "requested": [None] * 2}
+    samples = {"times": [1, 2], "cpu": [100, 100], "cpu_seconds": [1, 2], "memory": [50, 60]}
+    samples |= {"disk": [None] * 2, "requested": [None] * 2}
     return carta_usage.Run(label=label, **{**samples, **values})
 
 
@@ -198,6 +199,48 @@ def test_the_time_of_a_scenario_does_not_depend_on_the_interval():
     assert run.scenario_end < 1 and len(run.times) == 1
 
 
+def test_small_planes_give_no_speed():
+    line = "[performance] Load {0}x{0} image Z 0 pol. 0 to cache in 10.000 ms at 1 MPix/s"
+    assert carta_usage.plane_loads(line.format(336)) == []
+    assert carta_usage.plane_loads(line.format(8192)) == [(256 * 2**20, 0.01)]
+
+
+def test_the_counters_are_read_when_a_step_starts_and_ends(tmp_path):
+    # The child reads 32 MiB in a step that is much shorter than the interval.
+    data = tmp_path / "data"
+    data.write_bytes(os.urandom(32 * 2**20))
+    carta_usage.drop_from_cache(data)
+    wait = f"import os, sys, time\nwhile not os.path.exists({str(tmp_path / 'go')!r}): time.sleep(0.001)\n"
+    target = carta_usage.launch(
+        [
+            sys.executable,
+            "-c",
+            wait + f"open({str(data)!r}, 'rb').read(); open({str(tmp_path / 'done')!r}, 'w'); time.sleep(60)",
+        ]
+    )
+    scenario = f"""
+import os, time
+def mark(label):
+    with open(os.environ["CARTA_USAGE_MARKS"], "a") as file:
+        file.write(f"{{time.time()}} {{label}}\\n")
+time.sleep(1.1)
+mark("read")
+time.sleep(0.05)
+open({str(tmp_path / "go")!r}, "w")
+while not os.path.exists({str(tmp_path / "done")!r}):
+    time.sleep(0.001)
+mark("")
+time.sleep(0.5)
+"""
+    try:
+        run = carta_usage.record(psutil.Process(target.pid), [sys.executable, "-c", scenario], interval=1)
+    finally:
+        carta_usage.stop(target)
+    step = carta_usage.steps(run)["read"]
+    assert step["time_ms"] < 900
+    assert step["disk_read"] == pytest.approx(32, abs=4)
+
+
 def test_the_limit_depends_on_the_cache_state():
     run = a_run(load_speed=50, disk_speed=100, cache_speed=200)
     shares = []
@@ -218,7 +261,13 @@ def test_marks_of_the_same_second_keep_their_order(tmp_path):
 
 
 def test_figures_integrate_the_cpu_time():
-    run = a_run(times=[1, 2, 3, 4], cpu=[100, 200, 0, 50], memory=[10, 40, 30, 20], disk=[0, 5, 5, 9])
+    run = a_run(
+        times=[1, 2, 3, 4],
+        cpu=[100, 200, None, 50],
+        cpu_seconds=[1, 3, 3, 3.5],
+        memory=[10, 40, 30, 20],
+        disk=[0, 5, 5, 9],
+    )
     run.scenario_end = 2.5
     values = carta_usage.figures(run)
     assert values["cpu_time"] == pytest.approx(1 + 2 + 0 + 0.5)
@@ -234,13 +283,40 @@ def test_read_marks_skips_lines_without_a_time(tmp_path):
 
 def test_comparison_gives_medians_and_differences():
     baseline = [a_run(memory=[50, peak], scenario_end=end) for peak, end in ((100, 4), (120, 5), (110, 6))]
-    change = [a_run(memory=[50, peak], scenario_end=end) for peak, end in ((200, 6), (220, 6), (210, 6))]
-    report = carta_usage.comparison(baseline, change, [a_run("change-4", status="failed", exit_code=3)])
-    assert "| Peak memory (MiB) | 110 | 210 | +90.9% | yes | 100 to 120 | 200 to 220 |" in report
+    # One slow run does not hide that all runs of the change use more memory.
+    change = [a_run(memory=[50, peak], scenario_end=end) for peak, end in ((200, 6), (900, 6), (210, 6))]
+    left_out = [a_run("change-4", status="failed", exit_code=3)]
+    good = {"baseline": baseline, "change": change}
+    report = carta_usage.comparison(baseline, change, ["dev", "new"], carta_usage.notes(good, left_out))
+    assert "| Whole run | dev (median of 3) | new (median of 3) | Difference | Ranges apart |" in report
+    assert "| Peak memory (MiB) | 110 | 210 | +90.9% | yes | 100 to 120 | 200 to 900 |" in report
     assert "| Time (s) | 5.0 | 6.0 | +20.0% | no | 4.0 to 6.0 | 6.0 to 6.0 |" in report
     assert report.endswith("Left out: change-4 (the scenario failed with code 3).")
     assert "Read" not in report  # nothing was known about it
-    assert carta_usage.compare_figures(baseline[:1], change)["time"]["larger_than_spread"] is None
+    assert carta_usage.compare_figures(baseline[:1], change)["time"]["ranges_apart"] is None
+
+
+def test_the_figures_of_steps():
+    run = a_run(times=[1, 2, 4], cpu=[100, 100, 50], cpu_seconds=[1, 2, 3], memory=[1] * 3, disk=[0, 100, 100])
+    run.requested, run.scenario_end = [None] * 3, 3.5
+    run.marks = [(1.0, "read"), (1.5, ""), (2.0, "wait"), (3.0, "read")]
+    values = carta_usage.steps(run)
+    assert list(values) == ["read", "wait", "read (2)"]  # a mark without a label only ends a step
+    assert values["read"] == {"time_ms": 500, "cpu_time": 0.5, "disk_read": 50, "requested_read": None}
+    assert values["wait"]["time_ms"] == 1000 and values["wait"]["disk_read"] == 0
+    assert values["read (2)"]["time_ms"] == 500  # until the end of the scenario
+    report = carta_usage.comparison([run], [run], ["dev", "new"], [])
+    assert "| read: from disk (MiB) | 50 | 50 | +0.0% | n/a | 50 to 50 | 50 to 50 |" in report
+    assert "wait: from disk" not in report  # nothing in all runs
+
+
+def test_different_cache_states_are_reported():
+    runs = {"baseline": [a_run(cached=0, load_speed=50, disk_speed=100, cache_speed=200)]}
+    runs["change"] = [a_run(cached=1, load_speed=50, disk_speed=100, cache_speed=200)]
+    [note] = carta_usage.notes(runs, [])
+    assert "0% to 100% of the image" in note
+    values = carta_usage.compare_figures(runs["baseline"], runs["change"])
+    assert "load_speed" in values and "load_share" not in values
 
 
 def test_compare_runs_both_builds_alternately(tmp_path, capsys):
@@ -258,7 +334,7 @@ def test_compare_runs_both_builds_alternately(tmp_path, capsys):
     summary = json.loads((output / "summary.json").read_text())
     assert (summary["exit_code"], summary["left_out"], summary["change"]["runs"]) == (0, [], 2)
     peak = summary["figures"]["peak_memory"]
-    assert peak["difference"] > 150 and peak["larger_than_spread"] is True
+    assert peak["difference"] > 150 and peak["ranges_apart"] is True
     assert "Peak memory (MiB)" in (output / "comparison.md").read_text()
     # A second comparison would mix with the first one.
     assert carta_usage.main(options) == 2
@@ -291,11 +367,11 @@ def test_reads_and_messages_of_the_backend(tmp_path, capsys):
     assert carta_usage.main(options + scenario) == 0
     printed = json.loads(capsys.readouterr().out)
     run = carta_usage.read_run(output)
-    assert (run.image_mib, run.cached, run.load_speed) == (32, 0, 1280)  # 16 MiB in 12.5 ms
+    assert (run.image_mib, run.cached, run.load_speed) == (32, 0, 5120)  # 64 MiB in 12.5 ms
     assert [label for _, label in run.marks] == ["OPEN_FILE"] and 0 < run.marks[0][0] < 2
     assert printed["figures"]["disk_read"] == pytest.approx(run.disk[-1], abs=0.001)
     assert run.disk_speed > 0 and run.cache_speed > 0
-    assert printed["figures"]["load_share"] == pytest.approx(100 * 1280 / run.disk_speed, rel=0.001)
+    assert printed["figures"]["load_share"] == pytest.approx(100 * 5120 / run.disk_speed, rel=0.001)
     assert 32 <= run.disk[-1] < 40  # read from the disk once, and then from the page cache
     if sys.platform != "darwin":
         assert run.requested[-1] > 64  # but asked for over and over
@@ -322,7 +398,14 @@ def test_read_speed(tmp_path, capsys):
 def test_plot_and_summary(tmp_path, capsys):
     paths = []
     for name, memory in (("before", [100, 900, 900]), ("after", [100, 150, 120])):
-        run = a_run(name, times=[0.5, 1, 1.5], cpu=[100, 400, 0], memory=memory, marks=[(0.7, "stats")])
+        run = a_run(
+            name,
+            times=[0.5, 1, 1.5],
+            cpu=[100, 400, 0],
+            cpu_seconds=[0.5, 2.5, 2.5],
+            memory=memory,
+            marks=[(0.7, "stats")],
+        )
         run.disk, run.requested, run.image_mib = [0, 8, 16], [0, 8, 32], 16
         run.cached, run.load_speed, run.disk_speed, run.cache_speed = 0, 50, 100, 400
         paths.append(tmp_path / f"{name}.csv")
@@ -334,6 +417,7 @@ def test_plot_and_summary(tmp_path, capsys):
     assert carta_usage.main(["summary", *map(str, paths)]) == 0
     printed = capsys.readouterr().out
     assert "| before | 1.5 | 2.5 | 400 | 100 | 900 | 900 | 16 | 32 | 50 | 50 |" in printed
+    assert "| after | stats | 800 |" in printed
     assert "| after | 1.5 | 2.5 | 400 | 100 | 150 | 120 | 16 | 32 | 50 | 50 |" in printed
 
 

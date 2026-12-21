@@ -29,6 +29,7 @@ Exit codes: 0 measured, 1 a scenario failed, 2 could not measure, 130 interrupte
 from __future__ import annotations
 
 import argparse
+import bisect
 import contextlib
 import csv
 import ctypes
@@ -53,6 +54,8 @@ VERSION = "0.1.0"
 MARKS_ENV = "CARTA_USAGE_MARKS"
 MIB = 2**20
 BUILDS = ("baseline", "change")
+# Loading a smaller plane takes a few ms, mostly fixed costs, and says nothing about the read speed.
+SMALLEST_PLANE = 64 * MIB
 
 
 class CannotMeasure(Exception):
@@ -61,8 +64,9 @@ class CannotMeasure(Exception):
 
 @dataclass
 class Run:
-    """One recording: samples of time (s), CPU (%, 100 for one core), memory (MiB) and the MiB read since
-    the start, from the disk and by all read calls (None where the system does not count them)."""
+    """One recording: samples of time (s), CPU (%, 100 for one core), and memory (MiB), and since the start
+    the CPU seconds and the MiB read from the disk and by all read calls (None where the system does not
+    count them). A sample taken at a mark has no CPU %, since it can follow another one too closely."""
 
     label: str
     start: float = 0.0
@@ -78,11 +82,12 @@ class Run:
     disk_speed: float | None = None
     cache_speed: float | None = None
     times: list[float] = field(default_factory=list)
-    cpu: list[float] = field(default_factory=list)
+    cpu: list[float | None] = field(default_factory=list)
+    cpu_seconds: list[float] = field(default_factory=list)
     memory: list[float] = field(default_factory=list)
     disk: list[float | None] = field(default_factory=list)
     requested: list[float | None] = field(default_factory=list)
-    marks: list[tuple[float, str]] = field(default_factory=list)
+    marks: list[tuple[float, str]] = field(default_factory=list)  # a mark without a label ends a step
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -264,26 +269,35 @@ def record(
         if scenario:
             child = launch(scenario, scenario_log, env={**os.environ, MARKS_ENV: str(marks_path)}, **options)
         try:
+            marked = 0
             while True:
                 due = time.monotonic() + interval
-                if child is not None and run.scenario_end is None:
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        run.exit_code = child.wait(interval)
-                        run.scenario_end = time.monotonic() - origin
+                at_mark = False
+                while time.monotonic() < due and not at_mark:
+                    if child is None or run.scenario_end is not None:
+                        time.sleep(max(0.0, due - time.monotonic()))
+                        continue
+                    if child.poll() is not None:
+                        run.exit_code, run.scenario_end = child.returncode, time.monotonic() - origin
                         run.status = "ok" if run.exit_code == 0 else "failed"
-                time.sleep(max(0.0, due - time.monotonic()))
-                sample, now = sampler.sample(), time.monotonic()
+                    time.sleep(0.002)
+                    # Read the counters as soon as a step starts or ends.
+                    at_mark = marks_path.stat().st_size > marked
+                marked = marks_path.stat().st_size
+                now, sample = time.monotonic(), sampler.sample()
                 if sample is None:
                     if scenario:  # also in the settle time
                         run.status = "died"
                     break
                 cpu, rss, disk, requested = sample
                 run.times.append(now - origin)
-                run.cpu.append(max(0.0, 100 * (cpu - last_cpu) / (now - last_time)))
+                run.cpu.append(None if at_mark else max(0.0, 100 * (cpu - last_cpu) / (now - last_time)))
+                run.cpu_seconds.append(cpu - first[0])
                 run.memory.append(rss / MIB)
                 run.disk.append(None if disk is None else (disk - (first[2] or 0)) / MIB)
                 run.requested.append(None if requested is None else (requested - (first[3] or 0)) / MIB)
-                last_cpu, last_time = cpu, now
+                if not at_mark:
+                    last_cpu, last_time = cpu, now
                 if run.scenario_end is not None and now - origin - run.scenario_end >= settle:
                     break
                 if duration is not None and now - origin >= duration:
@@ -299,9 +313,10 @@ def record(
 
 
 def plane_loads(text: str) -> list[tuple[int, float]]:
-    """The bytes, as the float32 pixels of the image cache, and the seconds of each plane that a log shows."""
+    """The bytes, as the float32 pixels of the image cache, and the seconds of each large plane in a log."""
     found = re.findall(r"\[performance\] Load (\d+)x(\d+) .* to cache in ([\d.]+) ms", text)
-    return [(4 * int(width) * int(height), float(ms) / 1000) for width, height, ms in found if float(ms) > 0]
+    loads = [(4 * int(width) * int(height), float(ms) / 1000) for width, height, ms in found]
+    return [(plane, seconds) for plane, seconds in loads if plane >= SMALLEST_PLANE and seconds > 0]
 
 
 def read_log(run: Run, log: Path, messages: list[str]) -> None:
@@ -421,18 +436,20 @@ def check_cache(image: Path, cache: str, first: float = math.inf) -> None:
         raise CannotMeasure(f"{part:.0%} of {image} is in the page cache, with --cache {cache}")
 
 
-def plain_read(file: Path, cache: str, size: int | None = None, runs: int = 3) -> tuple[int, float]:
-    """Bytes and median seconds of reading a file, or its first bytes, from the disk or the page cache."""
+def plain_read(file: Path, cache: str, size: int | None = None, runs: int = 5) -> tuple[int, float]:
+    """Bytes and seconds of reading a file, or its first bytes, from the disk or the page cache. It is the
+    fastest of some reads, since other work on the machine can only slow a read down."""
     seconds = []
     for _ in range(runs):
-        drop_from_cache(file)
-        if cache == "warm":
+        if cache == "cold":
+            drop_from_cache(file)
+        else:
             read_file(file, size)
         check_cache(file, cache, size or math.inf)
         start = time.perf_counter()
         done = read_file(file, size)
         seconds.append(time.perf_counter() - start)
-    return done, statistics.median(seconds)
+    return done, min(seconds)
 
 
 def measure_limits(image: Path | None, runs: list[Run], logs: list[Path]) -> None:
@@ -458,6 +475,7 @@ def measure_limits(image: Path | None, runs: list[Run], logs: list[Path]) -> Non
 CSV_COLUMNS = {
     "time_s": "times",
     "cpu_percent": "cpu",
+    "cpu_s": "cpu_seconds",
     "memory_mib": "memory",
     "disk_mib": "disk",
     "requested_mib": "requested",
@@ -528,18 +546,23 @@ COLUMNS = {
     "disk_read": ("Read from disk (MiB)", "{:.0f}"),
     "requested_read": ("Read in all (MiB)", "{:.0f}"),
     "load_speed": ("Plane load speed (MiB/s)", "{:.0f}"),
-    "load_share": ("Of a plain read's speed (%)", "{:.0f}"),
+    "load_share": ("Of a plain read in one thread (%)", "{:.0f}"),
+}
+STEP_COLUMNS = {
+    "time_ms": ("time (ms)", "{:.0f}"),
+    "cpu_time": ("CPU time (s)", "{:.2f}"),
+    "disk_read": ("from disk (MiB)", "{:.0f}"),
+    "requested_read": ("read in all (MiB)", "{:.0f}"),
 }
 
 
 def figures(run: Run) -> dict[str, float | None]:
     if not run.times:
         raise CannotMeasure(f"{run.label} has no samples")
-    steps = zip(run.times, [0.0, *run.times], run.cpu)
     return {
         "time": run.times[-1] if run.scenario_end is None else run.scenario_end,
-        "cpu_time": sum(cpu / 100 * (when - before) for when, before, cpu in steps),
-        "peak_cpu": max(run.cpu),
+        "cpu_time": run.cpu_seconds[-1],
+        "peak_cpu": max((cpu for cpu in run.cpu if cpu is not None), default=0.0),
         "start_memory": run.memory[0],
         "peak_memory": max(run.memory),
         "end_memory": run.memory[-1],
@@ -548,6 +571,45 @@ def figures(run: Run) -> dict[str, float | None]:
         "load_speed": run.load_speed,
         "load_share": 100 * run.load_speed / limit(run) if run.load_speed and limit(run) else None,
     }
+
+
+def spans(run: Run) -> list[tuple[str, float, float]]:
+    """Name, start and end of each step. A step ends at the next mark, or with the scenario."""
+    last = run.times[-1] if run.scenario_end is None else run.scenario_end
+    ends = [when for when, _ in run.marks[1:]] + [last]
+    seen: dict[str, int] = {}
+    result = []
+    for (start, label), end in zip(run.marks, ends):
+        if label:
+            seen[label] = seen.get(label, 0) + 1
+            result.append((label if seen[label] == 1 else f"{label} ({seen[label]})", start, max(start, end)))
+    return result
+
+
+def steps(run: Run) -> dict[str, dict[str, float | None]]:
+    """The figures of each step, from the samples at its start and end."""
+
+    def between(counts: list[float | None], start: float, end: float) -> float | None:
+        return None if counts[-1] is None else at(run, counts, end) - at(run, counts, start)
+
+    return {
+        name: {
+            "time_ms": 1000 * (end - start),
+            "cpu_time": between(run.cpu_seconds, start, end),
+            "disk_read": between(run.disk, start, end),
+            "requested_read": between(run.requested, start, end),
+        }
+        for name, start, end in spans(run)
+    }
+
+
+def at(run: Run, counts: list[float], when: float) -> float:
+    """The value of a count since the start at some time, on a line between the samples around it."""
+    index = bisect.bisect_left(run.times, when)
+    if index == len(run.times):
+        return counts[-1]
+    before, low = (run.times[index - 1], counts[index - 1]) if index else (0.0, 0.0)
+    return low + (counts[index] - low) * (when - before) / (run.times[index] - before)
 
 
 def limit(run: Run) -> float | None:
@@ -571,74 +633,125 @@ def markdown(rows: list[list[str]]) -> str:
 
 
 def table(runs: list[Run]) -> str:
-    """A Markdown table, one row for each run."""
+    """Markdown tables, with one row for each run and one for each step."""
     values = [figures(run) for run in runs]
     known = [key for key in COLUMNS if any(value[key] is not None for value in values)]
     rows = [["Run", *(COLUMNS[key][0] for key in known)]]
     for run, value in zip(runs, values):
         cells = ["n/a" if value[key] is None else COLUMNS[key][1].format(value[key]) for key in known]
         rows.append([run.label if run.status == "ok" else f"{run.label} ({run.status})", *cells])
-    return markdown(rows)
+    parts = [markdown(rows)]
+    if any(steps(run) for run in runs):
+        rows = [["Run", "Step", *(title for title, _ in STEP_COLUMNS.values())]]
+        for run in runs:
+            for name, value in steps(run).items():
+                cells = [
+                    "n/a" if value[key] is None else form.format(value[key]) for key, (_, form) in STEP_COLUMNS.items()
+                ]
+                rows.append([run.label, name, *cells])
+        parts.append(markdown(rows))
+    return "\n\n".join(parts)
+
+
+def compare_values(title: str, before: list[float | None], after: list[float | None]) -> dict | None:
+    """Both medians, the difference, the lowest and highest value of each build, and whether these ranges
+    are apart (None with one run of a build). None if a value is unknown."""
+    if None in before or None in after:
+        return None
+    low, high = statistics.median(before), statistics.median(after)
+    apart = max(before) < min(after) or max(after) < min(before)
+    return {
+        "title": title,
+        "baseline": low,
+        "change": high,
+        "difference": high - low,
+        "difference_percent": 100 * (high - low) / low if low else None,
+        "baseline_range": [min(before), max(before)],
+        "change_range": [min(after), max(after)],
+        "ranges_apart": apart if min(len(before), len(after)) > 1 else None,
+    }
 
 
 def compare_figures(baseline: list[Run], change: list[Run]) -> dict[str, dict]:
-    """For each figure: both medians, the difference, the lowest and highest value of each build, and
-    whether the difference is larger than both spreads (None with one run of a build)."""
-    before, after = median_figures(baseline), median_figures(change)
+    before, after = [figures(run) for run in baseline], [figures(run) for run in change]
     result = {}
     for key, (title, _) in COLUMNS.items():
-        if before[key] is None or after[key] is None:
-            continue
-        spreads = []
-        for runs in (baseline, change):
-            values = [figures(run)[key] for run in runs]
-            spreads.append([min(values), max(values)])
-        difference = after[key] - before[key]
-        larger = None
-        if min(len(baseline), len(change)) > 1:
-            larger = abs(difference) > max(high - low for low, high in spreads)
-        result[key] = {
-            "title": title,
-            "baseline": before[key],
-            "change": after[key],
-            "difference": difference,
-            "difference_percent": 100 * difference / before[key] if before[key] else None,
-            "baseline_spread": spreads[0],
-            "change_spread": spreads[1],
-            "larger_than_spread": larger,
-        }
+        if key == "load_share" and cache_note(baseline + change):
+            continue  # shares of different speeds
+        values = compare_values(title, [value[key] for value in before], [value[key] for value in after])
+        if values:
+            result[key] = values
     return result
 
 
-def comparison(baseline: list[Run], change: list[Run], left_out: list[Run]) -> str:
-    rows = [
-        [
-            "Figure",
-            f"Baseline (median of {len(baseline)})",
-            f"Change (median of {len(change)})",
-            "Difference",
-            "Larger than the spread",
-            "Baseline spread",
-            "Change spread",
-        ]
-    ]
-    for key, values in compare_figures(baseline, change).items():
-        form = COLUMNS[key][1].format
-        percent = values["difference_percent"]
-        rows.append(
-            [
-                values["title"],
-                form(values["baseline"]),
-                form(values["change"]),
-                "n/a" if percent is None else f"{percent:+.1f}%",
-                {True: "yes", False: "no", None: "n/a"}[values["larger_than_spread"]],
-                *(f"{form(low)} to {form(high)}" for low, high in (values["baseline_spread"], values["change_spread"])),
-            ]
-        )
-    text = markdown(rows)
+def compare_steps(baseline: list[Run], change: list[Run]) -> dict[str, dict[str, dict]]:
+    """The same for the figures of each step that all runs have."""
+    before, after = [steps(run) for run in baseline], [steps(run) for run in change]
+    result = {}
+    for name in before[0]:
+        if not all(name in run for run in before + after):
+            continue
+        values = {
+            key: compare_values(title, [run[name][key] for run in before], [run[name][key] for run in after])
+            for key, (title, _) in STEP_COLUMNS.items()
+        }
+        result[name] = {key: value for key, value in values.items() if value}
+    return result
+
+
+def cache_note(runs: list[Run]) -> str | None:
+    cached = [run.cached for run in runs if run.cached is not None]
+    if not cached or max(cached) - min(cached) <= 0.01:
+        return None
+    return (
+        f"The runs did not start alike: {min(cached):.0%} to {max(cached):.0%} of the image was in the page cache. "
+        "Give --cache cold or --cache warm."
+    )
+
+
+def notes(good: dict[str, list[Run]], left_out: list[Run]) -> list[str]:
+    result = []
     if left_out:
-        text += "\n\nLeft out: " + ", ".join(f"{run.label} ({reason(run)})" for run in left_out) + "."
-    return text
+        result.append("Left out: " + ", ".join(f"{run.label} ({reason(run)})" for run in left_out) + ".")
+    everything = [run for runs in good.values() for run in runs]
+    if cache_note(everything):
+        result.append(cache_note(everything))
+    names = [set(steps(run)) for run in everything]
+    if names and set.union(*names) != set.intersection(*names):
+        missing = sorted(set.union(*names) - set.intersection(*names))
+        result.append(f"Steps that not all runs have: {', '.join(missing)}.")
+    return result
+
+
+def comparison(baseline: list[Run], change: list[Run], names: list[str], remarks: list[str]) -> str:
+    """Markdown tables of the whole runs and of the steps."""
+
+    def row(title: str, form, values: dict) -> list[str]:
+        percent = values["difference_percent"]
+        return [
+            title,
+            form(values["baseline"]),
+            form(values["change"]),
+            "n/a" if percent is None else f"{percent:+.1f}%",
+            {True: "yes", False: "no", None: "n/a"}[values["ranges_apart"]],
+            *(f"{form(low)} to {form(high)}" for low, high in (values["baseline_range"], values["change_range"])),
+        ]
+
+    heads = [f"{name} (median of {len(runs)})" for name, runs in zip(names, (baseline, change))]
+    heads += ["Difference", "Ranges apart", *(f"{name} range" for name in names)]
+    whole = [
+        row(value["title"], COLUMNS[key][1].format, value) for key, value in compare_figures(baseline, change).items()
+    ]
+    parts = [markdown([["Whole run", *heads], *whole])]
+    rows = [
+        row(f"{name}: {value['title']}", STEP_COLUMNS[key][1].format, value)
+        for name, values in compare_steps(baseline, change).items()
+        for key, value in values.items()
+        if value["baseline_range"][1] or value["change_range"][1]  # not nothing in all runs
+    ]
+    if rows:
+        parts.append(markdown([["Step", *heads], *rows]))
+    return "\n\n".join(parts + remarks)
 
 
 def reason(run: Run) -> str:
@@ -684,9 +797,9 @@ def footnote(groups: list[tuple[str, list[Run]]]) -> str:
 
 def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = None) -> None:
     """Draws the groups of runs over each other in one color each: CPU, memory and, if known, the MiB read.
-    The typical run of a group is a thick line, its others are thin. Bands show the steps of the first
-    group's typical run. If all
-    runs have steps, time starts at the first step, since scenarios do not start equally fast."""
+    The typical run of a group is a thick line, its others are thin. If all runs have steps, time starts at
+    the first step, since scenarios do not start equally fast, and a row above the panels shows the steps of
+    each group's typical run. Bars below them give the time of each step and the speed of loading a plane."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -706,20 +819,24 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
     end = max(run.times[-1] - zero[id(run)] for run in everything)
     note = footnote(groups)
     width, header = 9.0, 0.3 * bool(title) + 0.24 * (len(groups) + bool(note)) + 0.35
-    speeds = speed_bars(groups)
-    bars = 0.27 * len(speeds) + 0.45 if speeds else 0
-    height = header + 1.75 * len(panels) + 0.45 + bars
+    lanes = 0.2 * len(groups) + 0.1 if from_step else 0
+    blocks = [block for block in (step_bars(groups), speed_bars(groups)) if block[1]]
+    heights = [0.24 * len(bars) + 0.45 for _, bars in blocks]
+    height = header + lanes + 1.75 * len(panels) + 0.45 + sum(heights)
     figure, axes = plt.subplots(len(panels), 1, figsize=(width, height), sharex=True)
-    figure.subplots_adjust(left=0.08, right=0.98, top=1 - header / height, bottom=(0.45 + bars) / height, hspace=0.3)
-    if speeds:
-        draw_speeds(figure.add_axes([0.24, 0.1 / height, 0.74, (bars - 0.45) / height]), speeds)
-
+    top, bottom = 1 - (header + lanes) / height, (0.45 + sum(heights)) / height
+    figure.subplots_adjust(left=0.08, right=0.98, top=top, bottom=bottom, hspace=0.3)
+    base = sum(heights)
+    for (heading, bars), block_height in zip(blocks, heights):
+        base -= block_height
+        draw_bars(figure.add_axes([0.24, (base + 0.08) / height, 0.74, (block_height - 0.43) / height]), heading, bars)
     for axis, (name, heading) in zip(axes, panels):
         for color, (_, runs) in zip(COLORS, groups):
             for index, run in enumerate(runs):
                 style = {"color": color, "linewidth": 0.7 if index else 1.7, "alpha": 0.6 if index else 1}
                 times = [when - zero[id(run)] for when in run.times]
-                axis.plot(times, [math.nan if value is None else value for value in getattr(run, name)], **style)
+                points = [(when, value) for when, value in zip(times, getattr(run, name)) if value is not None]
+                axis.plot([when for when, _ in points], [value for _, value in points], **style)
                 if name == "disk" and run.requested[-1] is not None:
                     axis.plot(times, run.requested, linestyle="--", **style)
         axis.set_title(heading, loc="left", fontsize=10, color=INK, pad=4)
@@ -736,7 +853,9 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
         axes[2].set_ylim(0, max(axes[2].get_ylim()[1], size * 1.25))
         axes[2].axhline(size, color=MUTED, linewidth=0.8, linestyle=":")
         axes[2].text(end, size, "size of the image ", va="bottom", ha="right", fontsize=8.5, color=MUTED)
-    draw_steps(axes, everything[0], zero[id(everything[0])], end)
+    if from_step:
+        area = [0.08, top + 0.27 / height, 0.9, (lanes - 0.1) / height]
+        draw_lanes(figure.add_axes(area), axes, [runs[0] for _, runs in groups], end)
 
     if title:
         figure.text(0.08, 1 - 0.1 / height, title, va="top", fontsize=11.5, color=INK, weight="bold")
@@ -751,64 +870,78 @@ def plot(groups: list[tuple[str, list[Run]]], output: Path, title: str | None = 
     plt.close(figure)
 
 
-def speed_bars(groups: list[tuple[str, list[Run]]]) -> list[tuple[str, float, str, str]]:
-    """Name, MiB/s, color and note of a bar for each group and for the plain reads, if the backends' are known."""
+def step_bars(groups: list[tuple[str, list[Run]]]) -> tuple[str, list[tuple[str, float, str, str]]]:
+    """A heading, and the name, length, color and text of a bar for each step and group: the median time."""
+    found = [[steps(run) for run in runs] for _, runs in groups]
+    names = [name for name in found[0][0] if all(name in run for runs in found for run in runs)]
     bars = []
+    for name in names:
+        for index, (color, runs) in enumerate(zip(COLORS, found)):
+            time_ms = statistics.median(run[name]["time_ms"] for run in runs)
+            text = f"{time_ms:,.0f} ms"
+            disk = [run[name]["disk_read"] for run in runs]
+            if None not in disk:
+                text += f", {statistics.median(disk):,.0f} MiB from disk"
+            bars.append((name if index == 0 else "", time_ms, color, text))
+    return "Time of each step", bars if len(bars) <= 30 else []
+
+
+def speed_bars(groups: list[tuple[str, list[Run]]]) -> tuple[str, list[tuple[str, float, str, str]]]:
+    """The same for the speed of loading a plane, with the plain reads, if the speeds of all groups are known."""
+    heading = "Speed of loading a plane, and of a plain read of as many bytes in one thread"
+    bars = []
+    mixed = cache_note([run for _, runs in groups for run in runs])
     for color, (name, runs) in zip(COLORS, groups):
         values = median_figures(runs)
         if values["load_speed"] is None:
-            return []
+            return heading, []
         share, source = values["load_share"], "disk" if (runs[0].cached or 0) <= 0.01 else "page cache"
-        note = "" if share is None else f", {share:.0f}% of a plain read from the {source}"
-        bars.append((name, values["load_speed"], color, note))
+        note = "" if share is None or mixed else f", {share:.0f}% of the plain read from the {source}"
+        bars.append((name, values["load_speed"], color, f"{values['load_speed']:,.0f} MiB/s{note}"))
     first = groups[0][1][0]
     for name, speed in (("plain read, disk", first.disk_speed), ("plain read, page cache", first.cache_speed)):
         if speed is not None:
-            bars.append((name, speed, "#a8a8a8", ""))
-    return bars
+            bars.append((name, speed, "#a8a8a8", f"{speed:,.0f} MiB/s"))
+    return heading, bars
 
 
-def draw_speeds(axis, bars: list[tuple[str, float, str, str]]) -> None:
-    longest = max(speed for _, speed, _, _ in bars)
-    for row, (_, speed, color, note) in enumerate(bars):
-        axis.barh(row, speed, height=0.62, color=color)
-        text = f"{speed:,.0f} MiB/s{note}"
-        inside = speed > 0.6 * longest  # no room at the right of a long bar
-        place = {"ha": "right", "color": "white" if note else INK} if inside else {"ha": "left", "color": INK}
-        axis.text(speed + longest * (-0.01 if inside else 0.01), row, text, va="center", fontsize=9, **place)
+def draw_bars(axis, heading: str, bars: list[tuple[str, float, str, str]]) -> None:
+    longest = max(length for _, length, _, _ in bars) or 1
+    for row, (_, length, color, text) in enumerate(bars):
+        axis.barh(row, length, height=0.7, color=color)
+        inside = length > 0.55 * longest  # no room at the right of a long bar
+        place = {"ha": "right" if inside else "left", "color": "white" if inside and color in COLORS else INK}
+        axis.text(length + longest * (-0.01 if inside else 0.01), row, text, va="center", fontsize=9, **place)
     axis.set_yticks(range(len(bars)), [name for name, *_ in bars], fontsize=9, color=INK)
     axis.set_xticks([])
     axis.set_xlim(0, longest)
-    axis.invert_yaxis()
+    axis.set_ylim(len(bars) - 0.5, -0.5)
     axis.tick_params(length=0)
-    axis.set_title("Speed of loading a plane", loc="left", fontsize=10, color=INK, pad=4)
+    axis.set_title(heading, loc="left", fontsize=10, color=INK, pad=4)
     for side, spine in axis.spines.items():
         spine.set_visible(side == "left")
         spine.set_color("#bbbbbb")
 
 
-def draw_steps(axes, run: Run, zero: float, end: float) -> None:
-    """Shades every other step in all panels, and names the steps in the first one, in rows if they are short."""
-    if not run.marks:
-        return
-    starts = [when - zero for when, _ in run.marks]
-    ends = [*starts[1:], end if run.scenario_end is None else max(starts[-1], run.scenario_end - zero)]
-    row_ends = [0.0] * 4
+def draw_lanes(lane, axes, runs: list[Run], end: float) -> None:
+    """A row for each run with its steps, named where there is room, and a line in the panels at each start."""
     character = end * 0.0085  # the width of a letter on the time axis, about
-    for index, (when, (_, label), until) in enumerate(zip(starts, run.marks, ends)):
-        if index % 2 == 0:
+    for row, (color, run) in enumerate(zip(COLORS, runs)):
+        zero = run.marks[0][0]
+        parts = [(name, start - zero, until - zero) for name, start, until in spans(run)]
+        for index, (name, start, until) in enumerate(parts):
+            lane.barh(
+                row, max(until - start, end * 0.002), left=start, height=0.8, color=color, alpha=0.35, linewidth=0
+            )
+            lane.plot([start, start], [row - 0.4, row + 0.4], color="white", linewidth=1.5)
             for axis in axes:
-                axis.axvspan(when, until, color="#f2f2f2", zorder=0, linewidth=0)
-        length = len(label) * character
-        left = max(0.0, min((when + until) / 2 - length / 2, end - length))
-        row = next((row for row, used in enumerate(row_ends) if used <= left), None)
-        if row is None:  # no room for this name
-            continue
-        row_ends[row] = left + length + 2 * character
-        transform = axes[0].get_xaxis_transform()
-        axes[0].text(left, 0.97 - 0.11 * row, label, transform=transform, va="top", fontsize=8.5, color=MUTED)
-    rows = sum(used > 0 for used in row_ends)
-    axes[0].set_ylim(0, axes[0].get_ylim()[1] / (1 - 0.12 * rows))
+                axis.axvline(start, color=color, linewidth=0.8, linestyle=":", alpha=0.7, zorder=0)
+            following = parts[index + 1][1] if index + 1 < len(parts) else end
+            if len(name) * character < following - start:
+                lane.text(start + character / 2, row, name, va="center", fontsize=8.5, color=INK)
+    lane.set_xlim(0, end)
+    lane.set_ylim(len(runs) - 0.5, -0.5)
+    lane.axis("off")
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -870,7 +1003,11 @@ def warn(text: str) -> None:
 def run_json(run: Run) -> dict:
     """A run without its samples."""
     samples = set(CSV_COLUMNS.values())
-    return {**{key: value for key, value in asdict(run).items() if key not in samples}, "figures": figures(run)}
+    return {
+        **{key: value for key, value in asdict(run).items() if key not in samples},
+        "figures": figures(run),
+        "steps": steps(run),
+    }
 
 
 def exit_code(runs: list[Run]) -> int:
@@ -975,21 +1112,26 @@ def command_compare(args) -> int:
     good = {build: [run for run in runs[build] if run.status == "ok"] for build in BUILDS}
     left_out = [run for build in BUILDS for run in runs[build] if run.status != "ok"]
     code = exit_code(left_out)
+    names = [args.baseline_label, args.change_label]
+    remarks = notes(good, left_out)
     summary = {
         "exit_code": code,
-        "baseline": {"command": args.baseline, "runs": len(good["baseline"])},
-        "change": {"command": args.change, "runs": len(good["change"])},
+        "baseline": {"label": names[0], "command": args.baseline, "runs": len(good["baseline"])},
+        "change": {"label": names[1], "command": args.change, "runs": len(good["change"])},
         "scenario": shlex.join(args.scenario),
         "left_out": [{"run": run.label, "reason": reason(run)} for run in left_out],
         "plain_read_mib_per_s": {"disk": everything[0].disk_speed, "page_cache": everything[0].cache_speed},
+        "notes": remarks,
         "figures": {},
+        "steps": {},
     }
     report = "No comparison: every run of a build was left out."
     if all(good.values()):
         summary["figures"] = compare_figures(good["baseline"], good["change"])
-        report = comparison(good["baseline"], good["change"], left_out)
+        summary["steps"] = compare_steps(good["baseline"], good["change"])
+        report = comparison(good["baseline"], good["change"], names, remarks)
         title = args.title or "Baseline and change"
-        plot([(build, good[build]) for build in BUILDS], folder / "comparison.png", title)
+        plot(list(zip(names, good.values())), folder / "comparison.png", title)
     (folder / "comparison.md").write_text(report + "\n")
     (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2) if args.json else f"\n{report}\n\nWrote {folder}")
@@ -1002,12 +1144,12 @@ def command_read_speed(args) -> int:
     size = round(args.size * MIB) if args.size else None
     result = {}
     for cache in ("cold", "warm"):
-        done, middle = plain_read(args.file, cache, size, args.runs)
-        result[cache] = {"mib": done / MIB, "ms": 1000 * middle, "mib_per_s": done / MIB / middle}
+        done, seconds = plain_read(args.file, cache, size, args.runs)
+        result[cache] = {"mib": done / MIB, "ms": 1000 * seconds, "mib_per_s": done / MIB / seconds}
     if args.json:
         print(json.dumps(result, indent=2))
         return 0
-    rows = [["Plain read", "Size (MiB)", f"Time (ms, median of {args.runs})", "Speed (MiB/s)"]]
+    rows = [["Plain read", "Size (MiB)", f"Time (ms, fastest of {args.runs})", "Speed (MiB/s)"]]
     for cache, name in (("cold", "from the disk"), ("warm", "from the page cache")):
         rows.append(
             [name, *(f"{result[cache][key]:.{digits}f}" for key, digits in (("mib", 0), ("ms", 1), ("mib_per_s", 0)))]
@@ -1101,6 +1243,8 @@ def parser() -> argparse.ArgumentParser:
     )
     sub.add_argument("--baseline", required=True, help="the command that starts the baseline backend")
     sub.add_argument("--change", required=True, help="the command that starts the changed backend")
+    sub.add_argument("--baseline-label", default="Baseline", help="its name in the report, such as a commit")
+    sub.add_argument("--change-label", default="Change", help="its name in the report, such as a commit")
     sub.add_argument("--port", type=int, required=True, help="the port both backends listen on")
     sub.add_argument("--runs", type=positive, default=3, help="runs of each build (default 3)")
     sub.add_argument("--title", help="a title above the chart")
@@ -1111,7 +1255,7 @@ def parser() -> argparse.ArgumentParser:
     sub = commands.add_parser("read-speed", help="time a plain read of a file, from the disk and from the page cache")
     sub.add_argument("file", type=Path, help="the file to read")
     sub.add_argument("--size", type=float, help="MiB to read, such as the size of one plane (default: the whole file)")
-    sub.add_argument("--runs", type=positive, default=3, help="reads of each kind (default 3)")
+    sub.add_argument("--runs", type=positive, default=5, help="reads of each kind (default 5)")
     as_json(sub)
     sub.set_defaults(handler=command_read_speed)
 
