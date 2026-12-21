@@ -15,6 +15,8 @@ merge-base`). A result without the baseline beside it shows nothing.
 4. Measure performance on one machine, with the same images, alternating the two builds and running
    each case several times. ICD-RxJS `src/performance/` and carta_robot_test `psrecord_test/` hold
    ready-made cases. Report the median of each build, and the difference in percent.
+   `carta-tools/measure/carta-usage` records the CPU and memory of the backend during a case, and its
+   `compare` command alternates the two builds and reports the medians.
 
 ## Done
 
