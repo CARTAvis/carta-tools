@@ -213,6 +213,9 @@ region and closing the image. It marks each step. Its comment lists its settings
 ## Notes
 
 - Measure on Release builds, on an otherwise quiet machine, with the same images for both builds.
+- Set `-DCMAKE_BUILD_TYPE=Release` for both builds: without it, carta-backend is built as `RelWithDebInfo`. On
+  macOS, also build both with the same SDK (`otool -l carta_backend | grep -A4 LC_BUILD_VERSION`). A backend
+  built with SDK 26.4 kept the memory it had freed, and the same build marked as SDK 12.3 gave it back.
 - Reads come from `proc_pid_rusage` on macOS and from `/proc/<pid>/io` on Linux, which is not reliable
   for network file systems such as NFS.
 - `--cache cold` drops only the image, needs no root, and stops if the image stays in the cache. Linux
