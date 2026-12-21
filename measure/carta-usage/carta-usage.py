@@ -33,6 +33,7 @@ import bisect
 import contextlib
 import csv
 import ctypes
+import functools
 import json
 import math
 import mmap
@@ -672,11 +673,13 @@ def table(runs: list[Run]) -> str:
 
 def compare_values(title: str, before: list[float | None], after: list[float | None]) -> dict | None:
     """Both medians, the difference, the lowest and highest value of each build, and whether these ranges
-    are apart (None with one run of a build). None if a value is unknown."""
+    are apart, with medians that differ by 1% or more (None with one run of a build). None if a value is
+    unknown."""
     if None in before or None in after:
         return None
     low, high = statistics.median(before), statistics.median(after)
     apart = max(before) < min(after) or max(after) < min(before)
+    apart = apart and abs(high - low) >= 0.01 * max(low, high)
     return {
         "title": title,
         "baseline": low,
@@ -744,10 +747,11 @@ def comparison(baseline: list[Run], change: list[Run], names: list[str], remarks
     """Markdown tables of the whole runs and of the steps."""
 
     def row(title: str, form, values: dict) -> list[str]:
-        percent = values["difference_percent"]
-        difference = "n/a" if percent is None else f"{percent:+.1f}%"
         smaller, larger = sorted((values["baseline"], values["change"]))
-        if smaller > 0 and larger >= 2 * smaller:
+        difference = "n/a"
+        if float(form(values["baseline"])):  # a percentage of almost nothing says nothing
+            difference = f"{values['difference_percent']:+.1f}%"
+        if float(form(smaller)) and larger >= 2 * smaller:
             difference += f" ({larger / smaller:.{0 if larger >= 10 * smaller else 1}f}x)"
         return [
             title,
@@ -1026,6 +1030,7 @@ def make_image(path: Path, width: int, height: int, depth: int, seed: int) -> No
 # Commands
 
 
+@functools.cache  # the same warning once
 def warn(text: str) -> None:
     print(f"carta-usage: {text}", file=sys.stderr)
 

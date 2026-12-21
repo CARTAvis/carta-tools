@@ -129,7 +129,7 @@ It writes to a new folder:
 Name the builds with `--baseline-label` and `--change-label`, such as by their commits. A run whose
 scenario failed, or whose backend ended, is left out of the medians.
 
-"Ranges apart" says whether every run of one build is above every run of the other. If not, these runs do
+"Ranges apart" says whether every run of one build is above every run of the other, by 1% or more. If not, these runs do
 not show a difference. If so, chance is still possible: 1 in 10 for a figure with 3 runs of each build,
 and 1 in 126 with `--runs 5`. It says nothing about whether a difference matters.
 

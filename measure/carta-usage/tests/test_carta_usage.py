@@ -327,6 +327,16 @@ def test_large_differences_have_a_factor():
     assert "| Peak memory (MiB) | 834 | 31 | -96.3% (27x) |" in report
 
 
+def test_tiny_values_and_differences_are_not_blown_up():
+    # 345 against 0.015 MiB is not worth "23496x", nor is 0.01% a difference.
+    before = a_run(disk=[0, 345], requested=[0, 1024.0], memory=[0.01, 60])
+    after = a_run(disk=[0, 0.015], requested=[0, 1024.1], memory=[2, 60])
+    report = carta_usage.comparison([before, before], [after, after], ["dev", "new"], [])
+    assert "| Read from disk (MiB) | 345 | 0 | -100.0% | yes |" in report
+    assert "| Read in all (MiB) | 1024 | 1024 | +0.0% | no |" in report
+    assert "| Start memory (MiB) | 0 | 2 | n/a | yes |" in report
+
+
 def test_different_cache_states_are_reported():
     runs = {"baseline": [a_run(cached=0, load_speed=50, disk_speed=100, cache_speed=200)]}
     runs["change"] = [a_run(cached=1, load_speed=50, disk_speed=100, cache_speed=200)]
