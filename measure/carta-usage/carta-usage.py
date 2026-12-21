@@ -85,6 +85,7 @@ class Run:
     times: list[float] = field(default_factory=list)
     cpu: list[float | None] = field(default_factory=list)
     cpu_seconds: list[float] = field(default_factory=list)
+    system_seconds: list[float] = field(default_factory=list)  # the part of them in the kernel
     memory: list[float] = field(default_factory=list)
     disk: list[float | None] = field(default_factory=list)
     requested: list[float | None] = field(default_factory=list)
@@ -132,7 +133,8 @@ class Sampler:
         self.counters = {}
 
     def sample(self):
-        """(CPU seconds, resident bytes, bytes from the disk, bytes requested), or None if the process ended."""
+        """(CPU seconds, those in the kernel, resident bytes, bytes from the disk, bytes requested), or None if
+        the process ended."""
         import psutil
 
         if sys.platform != "darwin":
@@ -149,14 +151,14 @@ class Sampler:
         for child in children:
             with contextlib.suppress(psutil.Error):
                 rss += self._add(child)
-        cpu, disk, requested = zip(*self.counters.values())
-        return sum(cpu), rss, total(disk), total(requested)
+        cpu, system, disk, requested = zip(*self.counters.values())
+        return sum(cpu), sum(system), rss, total(disk), total(requested)
 
     def _add(self, process) -> int:
         times = process.cpu_times()
         rss = process.memory_info().rss
-        cpu = times.user + times.system + times.children_user + times.children_system  # 0 for children on macOS
-        self.counters[process] = (cpu, *read_bytes(process))
+        system = times.system + times.children_system  # 0 for children on macOS
+        self.counters[process] = (times.user + times.children_user + system, system, *read_bytes(process))
         return rss
 
 
@@ -290,14 +292,15 @@ def record(
                     if scenario:  # also in the settle time
                         run.status = "died"
                     break
-                cpu, rss, disk, requested = sample
+                cpu, system, rss, disk, requested = sample
                 run.times.append(now - origin)
                 too_close = at_mark and now - last_time < 0.05  # the CPU % would be noise
                 run.cpu.append(None if too_close else max(0.0, 100 * (cpu - last_cpu) / (now - last_time)))
                 run.cpu_seconds.append(cpu - first[0])
+                run.system_seconds.append(system - first[1])
                 run.memory.append(rss / MIB)
-                run.disk.append(None if disk is None else (disk - (first[2] or 0)) / MIB)
-                run.requested.append(None if requested is None else (requested - (first[3] or 0)) / MIB)
+                run.disk.append(None if disk is None else (disk - (first[3] or 0)) / MIB)
+                run.requested.append(None if requested is None else (requested - (first[4] or 0)) / MIB)
                 if not too_close:
                     last_cpu, last_time = cpu, now
                 if run.scenario_end is not None and now - origin - run.scenario_end >= settle:
@@ -478,6 +481,7 @@ CSV_COLUMNS = {
     "time_s": "times",
     "cpu_percent": "cpu",
     "cpu_s": "cpu_seconds",
+    "system_s": "system_seconds",
     "memory_mib": "memory",
     "disk_mib": "disk",
     "requested_mib": "requested",
@@ -541,6 +545,7 @@ def read_run(path: Path) -> Run:
 COLUMNS = {
     "time": ("Time (s)", "{:.2f}"),  # until the scenario ends
     "cpu_time": ("CPU time (s)", "{:.2f}"),  # CPU seconds, all cores
+    "system_time": ("of it in the kernel (s)", "{:.2f}"),
     "peak_cpu": ("Peak CPU (%)", "{:.0f}"),
     "start_memory": ("Start memory (MiB)", "{:.0f}"),
     "peak_memory": ("Peak memory (MiB)", "{:.0f}"),
@@ -553,6 +558,7 @@ COLUMNS = {
 STEP_COLUMNS = {
     "time_ms": ("time (ms)", "{:.0f}"),
     "cpu_time": ("CPU time (s)", "{:.2f}"),
+    "system_time": ("of it in the kernel (s)", "{:.2f}"),
     "disk_read": ("from disk (MiB)", "{:.0f}"),
     "requested_read": ("read in all (MiB)", "{:.0f}"),
 }
@@ -564,6 +570,7 @@ def figures(run: Run) -> dict[str, float | None]:
     return {
         "time": run.times[-1] if run.scenario_end is None else run.scenario_end,
         "cpu_time": run.cpu_seconds[-1],
+        "system_time": run.system_seconds[-1],
         "peak_cpu": max((cpu for cpu in run.cpu if cpu is not None), default=0.0),
         "start_memory": run.memory[0],
         "peak_memory": max(run.memory),
@@ -598,6 +605,7 @@ def steps(run: Run) -> dict[str, dict[str, float | None]]:
         name: {
             "time_ms": 1000 * (end - start),
             "cpu_time": between(run.cpu_seconds, start, end),
+            "system_time": between(run.system_seconds, start, end),
             "disk_read": between(run.disk, start, end),
             "requested_read": between(run.requested, start, end),
         }
@@ -772,7 +780,8 @@ def comparison(baseline: list[Run], change: list[Run], names: list[str], remarks
         row(f"{name}: {value['title']}", STEP_COLUMNS[key][1].format, value)
         for name, values in compare_steps(baseline, change).items()
         for key, value in values.items()
-        if value["baseline_range"][1] or value["change_range"][1]  # not nothing in all runs
+        # Leave out what is shown as 0 in all runs.
+        if float(STEP_COLUMNS[key][1].format(max(value["baseline_range"][1], value["change_range"][1])))
     ]
     if rows:
         parts.append(markdown([["Step", *heads], *rows]))

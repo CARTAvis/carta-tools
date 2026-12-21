@@ -96,6 +96,7 @@ and one of their steps with the time, the CPU time and the MiB read:
 |---|---|
 | Time | From the start of the scenario to its end, or to the last sample if there is no scenario. |
 | CPU time | CPU seconds over all cores: the area under the CPU curve. |
+| Of it in the kernel | The part of the CPU time that the system spent for the backend, such as on reading files and on allocating memory. The rest is the backend's own code and its libraries. |
 | Peak CPU | The highest sample, in percent of one core. |
 | Start, peak and end memory | The resident memory (RSS) of the process and its children, at the first sample, at its highest and at the last sample. |
 | Read from disk | What the system fetched from the disk for the process. A file in the page cache adds nothing. |
@@ -201,6 +202,8 @@ region and closing the image. It marks each step. Its comment lists its settings
   file server can have a cache of its own, which it does not reach.
 - `--cache cold` is cold for the first step only: later steps find what earlier ones read. Give each step
   a scenario of its own if its cold figures matter.
+- Linux counts CPU time in steps of 10 ms. A step of a scenario that uses less than about 0.1 s of CPU time
+  has only a rough figure there.
 - Peak CPU is noise for work that is shorter than `--interval`.
 - Do not take a read speed from the samples: a plane can load in less than one interval.
 - On macOS, RSS leaves out compressed memory, so a machine that is short of memory shows too little.

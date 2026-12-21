@@ -46,6 +46,7 @@ def sleep(seconds: float) -> list[str]:
 def a_run(label="run", **values):
     samples = {"times": [1, 2], "cpu": [100, 100], "cpu_seconds": [1, 2], "memory": [50, 60]}
     samples |= {"disk": [None] * 2, "requested": [None] * 2}
+    values.setdefault("system_seconds", [seconds / 4 for seconds in values.get("cpu_seconds", samples["cpu_seconds"])])
     return carta_usage.Run(label=label, **{**samples, **values})
 
 
@@ -181,6 +182,19 @@ def test_the_reads_of_a_child_that_ended_count_once(tmp_path):
     assert 32 <= run.disk[-1] < 48
 
 
+@pytest.mark.parametrize("in_kernel", [False, True])
+def test_cpu_time_in_the_kernel(in_kernel):
+    work = "import os\nwhile True: " + ("os.urandom(2**20)" if in_kernel else "pass")
+    process = carta_usage.launch([sys.executable, "-c", work])
+    try:
+        run = carta_usage.record(psutil.Process(process.pid), None, duration=1.5)
+    finally:
+        carta_usage.stop(process)
+    values = carta_usage.figures(run)
+    assert values["cpu_time"] > 0.5
+    assert (values["system_time"] > 0.5 * values["cpu_time"]) == in_kernel
+
+
 def test_stop_ends_a_child_that_ignores_sigterm(tmp_path):
     ready = tmp_path / "ready"
     child = f"import signal, time; signal.signal(15, signal.SIG_IGN); open({str(ready)!r}, 'w'); time.sleep(60)"
@@ -302,12 +316,21 @@ def test_the_figures_of_steps():
     run.marks = [(1.0, "read"), (1.5, ""), (2.0, "wait"), (3.0, "read")]
     values = carta_usage.steps(run)
     assert list(values) == ["read", "wait", "read (2)"]  # a mark without a label only ends a step
-    assert values["read"] == {"time_ms": 500, "cpu_time": 1, "disk_read": 100, "requested_read": None}
+    assert values["read"] == {
+        "time_ms": 500,
+        "cpu_time": 1,
+        "system_time": 0.25,
+        "disk_read": 100,
+        "requested_read": None,
+    }
     assert values["wait"]["time_ms"] == 1000 and values["wait"]["disk_read"] == 0
     assert values["read (2)"]["time_ms"] == 500  # until the end of the scenario
     report = carta_usage.comparison([run], [run], ["dev", "new"], [])
     assert "| read: from disk (MiB) | 100 | 100 | +0.0% | n/a | 100 to 100 | 100 to 100 |" in report
     assert "wait: from disk" not in report  # nothing in all runs
+    run.system_seconds = [0, 0.001, 0.002]
+    report = carta_usage.comparison([run], [run], ["dev", "new"], [])
+    assert "read: CPU time" in report and "read: of it in the kernel" not in report  # shown as 0.00
 
 
 def test_a_late_sample_does_not_move_work_out_of_a_step():
@@ -443,9 +466,9 @@ def test_plot_and_summary(tmp_path, capsys):
     capsys.readouterr()
     assert carta_usage.main(["summary", *map(str, paths)]) == 0
     printed = capsys.readouterr().out
-    assert "| before | 1.50 | 2.50 | 400 | 100 | 900 | 900 | 16 | 32 | 50 | 50 |" in printed
+    assert "| before | 1.50 | 2.50 | 0.62 | 400 | 100 | 900 | 900 | 16 | 32 | 50 | 50 |" in printed
     assert "| after | stats | 800 |" in printed
-    assert "| after | 1.50 | 2.50 | 400 | 100 | 150 | 120 | 16 | 32 | 50 | 50 |" in printed
+    assert "| after | 1.50 | 2.50 | 0.62 | 400 | 100 | 150 | 120 | 16 | 32 | 50 | 50 |" in printed
 
 
 def test_make_image_writes_a_fits_cube(tmp_path):
