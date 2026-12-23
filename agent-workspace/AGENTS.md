@@ -20,7 +20,7 @@ submodules and branches.
 | carta-protobuf | The ICD messages, a submodule of carta-frontend, carta-backend and ICD-RxJS |
 | schemas | The JSON schemas of workspaces, layouts and preferences, a submodule of carta-frontend, carta-backend and carta-controller. Each checks a saved workspace against it |
 | ICD-RxJS | Behaviour and performance tests of the backend, through ICD messages |
-| carta_e2e_lite | Playwright tests of the frontend with a real backend. From `loveluthien/carta_e2e_lite` until it moves to CARTAvis |
+| carta_e2e_lite | Playwright tests of the frontend with a real backend |
 | carta_robot_test | Older Robot Framework browser tests: a catalogue of user behaviours |
 | carta-python | Python scripting of a running session |
 | carta-controller | The multi-user server that starts a backend for each user |
